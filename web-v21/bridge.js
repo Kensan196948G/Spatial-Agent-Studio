@@ -1031,43 +1031,68 @@
       A.toast('現場が選択されていません', 'alert', '#ffb547');
       return { ok: false };
     }
+    // API の失敗は「却下」ではない。例外にして、エージェントに失敗として説明させる。
+    const failed = (what, err) =>
+      new Error(
+        `${what}（却下ではありません）。承認画面で状態を確認してください。詳細: ${err.message || '不明なエラー'}`,
+      );
+    // 判断の送信後に画面の再読込だけが失敗しても、判断の失敗とは扱わない。
+    const reload = () =>
+      refreshAll().catch(() => {
+        A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
+      });
+    // 「停止」は却下ではなく保留。サーバへ判断を送らず pending のままにする。
+    const hold = async () => {
+      await reload();
+      A.toast('停止しました。承認依頼は保留（承認待ちのまま）です', 'clock', '#ffb547', 6000);
+      return { ok: false };
+    };
+
+    let ap;
     try {
       const res = await api(`/sites/${encodeURIComponent(site.id)}/runs`, {
         method: 'POST',
         body: JSON.stringify({ task }),
       });
-      const ap = res.run && res.run.approval;
+      ap = res.run && res.run.approval;
       if (!ap) throw new Error('承認データが返されませんでした');
-      if (!state.user || !state.user.canApprove) {
-        A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
-        await refreshAll();
-        return { ok: false };
-      }
-      showApprovalModal(ap);
-      setDemoNotice(false);
-      const ok = await waitApproval();
-      hideApprovalModal();
-      const decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
+    } catch (err) {
+      throw failed('承認依頼の登録を確認できませんでした', err);
+    }
+    if (A.AG.abort) return hold();
+    if (!state.user || !state.user.canApprove) {
+      A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
+      await reload();
+      return { ok: false };
+    }
+    showApprovalModal(ap);
+    setDemoNotice(false);
+    const ok = await waitApproval();
+    hideApprovalModal();
+    // 停止ボタンは abort を立ててから承認待ちを解除するため、ここで却下と判別できる。
+    if (A.AG.abort) return hold();
+    let decision;
+    try {
+      decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
         method: 'POST',
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
-      await refreshAll();
-      A.toast(
-        ok ? '承認しました。レポートを登録しました。' : '却下しました。監査ログに記録しました。',
-        ok ? 'checkc' : 'x',
-        ok ? '#3ee07f' : '#ff5d6c',
-        3600,
-      );
-      return {
-        ok,
-        by: (decision.approval && decision.approval.decidedBy && decision.approval.decidedBy.name) || (state.user && state.user.name) || '',
-        at: (decision.approval && decision.approval.decidedAt) || new Date().toISOString(),
-      };
     } catch (err) {
-      hideApprovalModal();
-      A.toast(err.message || '承認処理に失敗しました', 'alert', '#ff5d6c', 5000);
-      return { ok: false };
+      await reload();
+      throw failed('承認判断の送信結果を確認できませんでした', err);
     }
+    await reload();
+    A.toast(
+      ok ? '承認しました。レポートを登録しました。' : '却下しました。監査ログに記録しました。',
+      ok ? 'checkc' : 'x',
+      ok ? '#3ee07f' : '#ff5d6c',
+      3600,
+    );
+    return {
+      ok,
+      by: (decision.approval && decision.approval.decidedBy && decision.approval.decidedBy.name) || (state.user && state.user.name) || '',
+      at: (decision.approval && decision.approval.decidedAt) || new Date().toISOString(),
+    };
   }
 
   async function realDecide(id, ok) {

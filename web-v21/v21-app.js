@@ -702,7 +702,7 @@ function updateApproveRole(){const d=ROLE.defs[ROLE.cur];const can=d.approve;$('
   $('#apRole').innerHTML=can?`承認者：${d.n}（${d.grp}）`:`<span style="color:var(--am)">「${d.n}」には承認権限がありません</span>`}
 $('#apSwitch').addEventListener('click',()=>setRole('agent'));
 const APPROVALS=[];
-async function approve(spec){if(window.__SAS_REAL__&&window.__SAS_REAL__.approve)return window.__SAS_REAL__.approve(spec);
+async function approve(spec){if(window.__SAS_REAL__&&window.__SAS_REAL__.approve){const r=await window.__SAS_REAL__.approve(spec);if(AG.abort)throw new Abort();return r}
   tlAdd('verify','人間承認待ち','shield');audit(aiActor('verify'),'APPROVAL_REQUEST',spec.title);
   const rec={id:'AP-'+String(APPROVALS.length+101),site:'現場A',title:spec.title,desc:spec.desc,risk:spec.risk||'中',kv:spec.kv||[],img:spec.img,task:SC_NAME[AG.task]||'',model:AG.model,status:'pending',req:new Date().toISOString()};
   APPROVALS.push(rec);SAS.emit('approval',rec);SAS.emit('notify',{ic:'shield',c:'#ffb547',title:'承認依頼：'+spec.title,body:`${MNAME[whoFor('verify')]} が作成（影響度：${rec.risk}）。現場代理人の承認が必要です。`,act:'approvals'});

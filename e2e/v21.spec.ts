@@ -186,3 +186,52 @@ test('回帰A: サーバ未対応タスク（土量計算）はサーバに登�
   await expect(page.locator('#repBody')).toContainText('【デモのみ（保存されません）】土量計算');
   expect(posts).toEqual([]);
 });
+
+type BridgeWindow = {
+  __SAS_BRIDGE__: { state: { approvals: Array<{ status: string }> } };
+};
+
+const pendingCount = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as BridgeWindow).__SAS_BRIDGE__.state.approvals.filter(
+        (a) => a.status === 'pending',
+      ).length,
+  );
+
+async function runAsbuiltUntilApproval(page: Page) {
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  await page.locator('.task[data-sc="asbuilt"]').click();
+  await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
+}
+
+test('回帰B: 承認待ち中の停止は却下せず保留（pending）にする', async ({ page }) => {
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  const before = await pendingCount(page);
+  await runAsbuiltUntilApproval(page);
+  // モーダルがマウス操作を覆うため、停止ボタンはキーボードで操作する。
+  await page.locator('#cStop').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#mApprove')).not.toHaveClass(/show/);
+  await expect(page.locator('#toasts')).toContainText('保留（承認待ちのまま）');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
+  await expect.poll(() => pendingCount(page)).toBe(before + 1);
+});
+
+test('回帰B: 判断の送信失敗は却下と区別して説明する', async ({ page }) => {
+  await page.route('**/api/approvals/*/decision', (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 'INTERNAL', message: 'テスト用の失敗' } }),
+    }),
+  );
+  await login(page);
+  await runAsbuiltUntilApproval(page);
+  await page.locator('#apYes').click();
+  const thought = page.locator('#p-think');
+  await expect(thought).toContainText('却下ではありません', { timeout: 30_000 });
+  await expect(thought).not.toContainText('承認されなかった');
+});
