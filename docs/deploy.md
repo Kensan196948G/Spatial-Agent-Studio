@@ -22,7 +22,7 @@
 ## 2. Pagesの配備
 
 ```bash
-cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+# メイン checkout では実行しない（本番UIの dist/web を上書きするため）。別の worktree で実行する。
 
 # PagesからトンネルAPIを呼ぶためのAPIベースURLを埋め込む
 SAS_API_BASE=https://sas-api.mirai-dx-platform.com pnpm run build
@@ -120,45 +120,36 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 
 ---
 
-## 2.8 本番環境の切替手順（準備済み・有効化は人間）
+## 2.8 本番・Staging のリリース手順
 
-### 構成（準備済み）
+### 構成
 
-| 部品 | 実体 | 状態 |
-| :-- | :-- | :-- |
-| 本番WebUI | Pages `spatial-agent-studio` → `spatial-agent-studio.mirai-dx-platform.com` | 稼働中（Accessあり） |
-| 本番API | `spatial-agent-studio-prod.service`（port 7460） | unit prepared（未起動） |
-| 本番APIホスト | `sas-api-prod.mirai-dx-platform.com` → `127.0.0.1:7460` | トンネル設定＋DNS追加済み（**再起動で反映**） |
-| 本番DB | `spatial_agent_studio_prod` | 作成・migrate・seed・verify 済み |
+| 部品 | 実体 |
+| :-- | :-- |
+| 本番 WebUI / API | `https://spatial-agent-studio.mirai-dx-platform.com`（Access）→ Tunnel → `127.0.0.1:7460`。UIは API と同一オリジンで、メイン checkout の `dist/web` を配信 |
+| Staging API | `https://sas-api.mirai-dx-platform.com` → `127.0.0.1:7450` |
+| Staging WebUI | Pages `spatial-agent-studio-preview`（§2） |
+| DB | `spatial_agent_studio_prod` / `spatial_agent_studio_preview` |
 
-### 有効化（人）
+> **注意**：両 API は同じメイン checkout を実行します。そこで `pnpm build` / `test:e2e` / `ci:local` / `dev` を
+> 手で実行すると、未リリースのUIが本番に出ます。ビルドと検証は別の worktree で行ってください。
+> 本番ビルドに `SAS_API_BASE` を指定してはいけません（旧ホスト `sas-api-prod` は廃止済み）。
 
-```bash
-cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
-
-# 1) 本番APIユニットを配置して起動
-cp deploy/systemd/spatial-agent-studio-prod.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now spatial-agent-studio-prod.service
-curl -s http://127.0.0.1:7460/api/health        # {"ok":true,"db":"up"}
-
-# 2) トンネルを再起動して sas-api-prod を反映
-systemctl --user restart spatial-agent-studio-cloudflared.service
-sleep 5
-curl -s https://sas-api-prod.mirai-dx-platform.com/api/health
-```
-
-### 本番WebUIを本番APIへ向ける（人 or AI）
+### 手順（マージ済み commit を固定）
 
 ```bash
-# 本番APIベースで再ビルドして Pages(production) へ配備
-SAS_API_BASE=https://sas-api-prod.mirai-dx-platform.com pnpm run build
-npx wrangler pages deploy dist/web --project-name spatial-agent-studio --branch main \
-  --commit-dirty=true --commit-message "feat: point production UI at the production API"
+scripts/release.sh staging <commit>
 ```
 
-配備後、`https://spatial-agent-studio.mirai-dx-platform.com` で Access ログイン → ダッシュボード →
-システム設定「配信ビルド」と API の接続先を確認。CORSは本番APIが本番Originのみ許可します。
+Staging WebUI は **別の worktree** でビルドして配備します（§2）。確認後に本番へ進みます。
+
+```bash
+scripts/release.sh prod <commit>
+```
+
+スクリプトは、main へのマージ確認 → DBバックアップ → fast-forward → migrate → （本番のみ）ビルド →
+API再起動 → health・監査連鎖・`sas-commit` の確認を行い、最後に切り戻しコマンドを表示します。
+migration は追加のみのため、コードの切り戻し時も残して問題ありません。
 
 ---
 

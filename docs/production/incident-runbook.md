@@ -1,7 +1,7 @@
 # インシデント対応手順（本番）
 
 最終更新：2026-11-20
-対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／`https://sas-api-prod.mirai-dx-platform.com`（API予定）／`spatial-agent-studio.pages.dev`
+対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／API は同一オリジン `/api/*`（`127.0.0.1:7460`）／`spatial-agent-studio.pages.dev`
 
 > サービス操作（systemd）は**人間が実行**する。AIは手順・検証コマンド・証跡収集を担当する。
 
