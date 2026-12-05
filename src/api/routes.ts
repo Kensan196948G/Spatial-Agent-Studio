@@ -20,7 +20,7 @@ import { AccessJwtError, verifyAccessJwt } from './access-jwt';
 import { AiGateway, AiPolicyError } from './ai/gateway';
 import { aiModeOf, createAiProvider } from './ai/provider';
 import { getBuildInfo } from './build-info';
-import { FixedWindowStore } from './rate-limit';
+import { FixedWindowStore, clientIpKey } from './rate-limit';
 import {
   mapApproval,
   mapAudit,
@@ -156,7 +156,37 @@ const LOGIN_MAX_ATTEMPTS = 5;
 const startedAt = new Date();
 
 function attemptKey(req: FastifyRequest, email: string): string {
-  return `${req.ip}|${email.toLowerCase()}`;
+  return `${clientIpKey(req.ip)}|${email.toLowerCase()}`;
+}
+
+/** 直近8週（月曜始まり・Asia/Tokyo）と直近30日の実行件数。runs の件数のみで、推計値は作らない。 */
+async function loadActivity(pool: Pool): Promise<Dashboard['activity']> {
+  const weekly = await pool.query<{ week_start: string; count: number }>(
+    `WITH weeks AS (
+       SELECT date_trunc('week', now() AT TIME ZONE 'Asia/Tokyo') - make_interval(weeks => n) AS start
+         FROM generate_series(0, 7) AS n
+     )
+     SELECT to_char(w.start, 'YYYY-MM-DD') AS week_start, count(r.id)::int AS count
+       FROM weeks w
+       LEFT JOIN runs r
+         ON r.created_at >= w.start AT TIME ZONE 'Asia/Tokyo'
+        AND r.created_at < (w.start + interval '7 days') AT TIME ZONE 'Asia/Tokyo'
+      GROUP BY w.start
+      ORDER BY w.start ASC`,
+  );
+  const byTask = await pool.query<{ asbuilt: number; safety: number }>(
+    `SELECT count(*) FILTER (WHERE task = 'asbuilt')::int AS asbuilt,
+            count(*) FILTER (WHERE task = 'safety')::int AS safety
+       FROM runs
+      WHERE created_at > now() - interval '30 days'`,
+  );
+  return {
+    weeklyRuns: weekly.rows.map((row) => ({ weekStart: row.week_start, count: row.count })),
+    runsByTask30d: {
+      asbuilt: byTask.rows[0]?.asbuilt ?? 0,
+      safety: byTask.rows[0]?.safety ?? 0,
+    },
+  };
 }
 
 async function buildDashboard(pool: Pool): Promise<Dashboard> {
@@ -195,6 +225,7 @@ async function buildDashboard(pool: Pool): Promise<Dashboard> {
     },
     recent: recentResult.rows.map(mapAudit),
     pending,
+    activity: await loadActivity(pool),
   };
 }
 

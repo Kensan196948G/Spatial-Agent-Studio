@@ -10,6 +10,30 @@ async function login(page: Page) {
 
 test.describe.configure({ mode: 'serial' });
 
+/**
+ * ビュー画面で速度 4x を UI 操作で選び、エージェントのシナリオを開始する。
+ *
+ * 所要時間の大半は点群の Canvas2D 描画（ソフトウェア描画で約10fps）なので、
+ * render を指定しない場合はテスト側で drawImage だけを無効化する（本番コードは変えない）。
+ * 実描画のままの通し確認は「AI出来形→人の承認→…」の1本が受け持つ。
+ */
+async function startTask(page: Page, key: string, { render = false } = {}) {
+  await expect(page.locator('#sasSitePicker')).toBeAttached(); // 起動後処理の完了
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-page', 'viewer');
+  const fastest = page.locator('#spd button[data-s="4"]');
+  await fastest.click();
+  await expect(fastest).toHaveClass(/on/);
+  if (!render) {
+    await page.evaluate(() => {
+      CanvasRenderingContext2D.prototype.drawImage = () => undefined;
+    });
+    // 最新版への自動切替は実描画の通し確認で扱うため、ここでは先に最新版を選んでおく。
+    await page.locator('#verBar .vchip').last().click();
+  }
+  await page.locator(`.task[data-sc="${key}"]`).click();
+}
+
 test('V2.1 UI: ログイン→ホーム（実データ・5現場・9画面）', async ({ page }) => {
   await login(page);
   await expect(page.locator('#nav .nb')).toHaveCount(11);
@@ -133,9 +157,7 @@ test('V2.1 UI: システム設定画面（環境・権限・データ・監査�
 
 test('V2.1 UI: AI出来形→人の承認→レポート→承認履歴→監査', async ({ page }) => {
   await login(page);
-  await page.locator('#nav .nb[data-pg="viewer"]').click();
-  await expect(page.locator('body')).toHaveAttribute('data-page', 'viewer');
-  await page.locator('.task[data-sc="asbuilt"]').click();
+  await startTask(page, 'asbuilt', { render: true });
   const approval = page.locator('#mApprove');
   await expect(approval).toHaveClass(/show/, { timeout: 150_000 });
   await expect(page.locator('#apTitle')).toContainText('出来形管理帳票');
@@ -175,10 +197,10 @@ test('回帰A: サーバ未対応タスク（土量計算）はサーバに登�
 }) => {
   const posts = trackApprovalPosts(page);
   await login(page);
-  await page.locator('#nav .nb[data-pg="viewer"]').click();
-  const task = page.locator('.task[data-sc="earthwork"]');
-  await expect(task).toContainText('デモのみ（保存されません）');
-  await task.click();
+  await expect(page.locator('.task[data-sc="earthwork"]')).toContainText(
+    'デモのみ（保存されません）',
+  );
+  await startTask(page, 'earthwork');
   await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
   await expect(page.locator('#sasApDemo')).toBeVisible();
   await page.locator('#apYes').click();
@@ -200,8 +222,7 @@ const pendingCount = (page: Page) =>
   );
 
 async function runAsbuiltUntilApproval(page: Page) {
-  await page.locator('#nav .nb[data-pg="viewer"]').click();
-  await page.locator('.task[data-sc="asbuilt"]').click();
+  await startTask(page, 'asbuilt');
   await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
   // サーバに登録される業務の承認には「デモのみ」を表示しない
   await expect(page.locator('#sasApDemo')).toBeHidden();
@@ -289,8 +310,7 @@ test('承認の保留ボタンは判断を送らず承認待ちに残し、Esc�
 test('デモのみの業務の保留はサーバへ送らず、承認待ちに残ると表示しない', async ({ page }) => {
   const posts = trackApprovalPosts(page);
   await login(page);
-  await page.locator('#nav .nb[data-pg="viewer"]').click();
-  await page.locator('.task[data-sc="earthwork"]').click();
+  await startTask(page, 'earthwork');
   await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
   await page.locator('#apHold').click();
   const thought = page.locator('#p-think');
@@ -303,13 +323,17 @@ test('デモのみの業務の保留はサーバへ送らず、承認待ちに�
 
 test('却下は保留・権限なしと区別して表示する', async ({ page }) => {
   await login(page);
+  const before = await pendingCount(page);
   await runAsbuiltUntilApproval(page);
+  const request = page.waitForRequest('**/api/approvals/*/decision');
   await page.locator('#apNo').click();
+  expect((await request).postDataJSON()).toEqual({ decision: 'reject' });
   await expect(page.locator('#toasts')).toContainText('却下・未確定：盛土 出来形管理');
   const thought = page.locator('#p-think');
   await expect(thought).toContainText('却下されたため、帳票は確定していません');
   await expect(thought).not.toContainText('保留にしたため');
   await expect(thought).not.toContainText('承認権限がないため');
+  await expect.poll(() => pendingCount(page)).toBe(before);
 });
 
 test('承認権限がない場合は承認待ちへの登録と表示し、却下と区別する', async ({ page }) => {
@@ -323,8 +347,7 @@ test('承認権限がない場合は承認待ちへの登録と表示し、却�
   const posts = trackApprovalPosts(page);
   await login(page);
   const before = await pendingCount(page);
-  await page.locator('#nav .nb[data-pg="viewer"]').click();
-  await page.locator('.task[data-sc="asbuilt"]').click();
+  await startTask(page, 'asbuilt');
   await expect(page.locator('#toasts')).toContainText('承認待ち・未確定：盛土 出来形管理', {
     timeout: 150_000,
   });
@@ -406,4 +429,245 @@ test('回帰D: ホームKPIは画面遷移・ロール切替後も実値、模�
     () => (window as unknown as { __feedTimers: number }).__feedTimers,
   );
   expect(timers).toBe(1);
+});
+
+/** 安全離隔チェックを承認モーダルまで進める。 */
+async function runSafetyUntilApproval(page: Page) {
+  await startTask(page, 'safety');
+  await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
+  await expect(page.locator('#apTitle')).toHaveText('重機の安全離隔アラートを確認'); // サーバの見出し
+}
+
+const excavatorPaused = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { __SAS_CORE: { sim: { excPaused: boolean } } }).__SAS_CORE.sim
+        .excPaused,
+  );
+
+/** 思考ログは実行をまたいで残るため、今回の実行の結果は最後の発言で確認する。 */
+const lastMessage = (page: Page) => page.locator('#p-think .msg').last();
+
+test('安全離隔の保留はアラートを送らず、再実行して承認すると前回の理由が残らない', async ({
+  page,
+}) => {
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  const before = await pendingCount(page);
+  await runSafetyUntilApproval(page);
+  await page.locator('#apHold').click();
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('保留にしたため、アラートは送信していません');
+  await expect(lastMessage(page)).toContainText('監視は継続可能です');
+  await expect(page.locator('#toasts')).not.toContainText('旋回一時停止（デモ）');
+  await expect(page.locator('.task[data-sc="safety"]')).not.toHaveClass(/done/);
+  expect(await excavatorPaused(page)).toBe(false);
+  expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
+  await expect.poll(() => pendingCount(page)).toBe(before + 1);
+
+  await runSafetyUntilApproval(page);
+  await page.locator('#apYes').click();
+  await expect(page.locator('#toasts')).toContainText('タスク完了：重機 安全離隔チェック', {
+    timeout: 30_000,
+  });
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('アラートを送信し、旋回を一時停止しました');
+  await expect(lastMessage(page)).not.toContainText('保留にしたため');
+  await expect(page.locator('#toasts')).not.toContainText('保留・未確定');
+  await expect(page.locator('.task[data-sc="safety"]')).toHaveClass(/done/);
+  expect(await excavatorPaused(page)).toBe(true);
+});
+
+test('安全離隔の却下は reject を送り、重機を停止扱いにしない', async ({ page }) => {
+  await login(page);
+  const before = await pendingCount(page);
+  await runSafetyUntilApproval(page);
+  const request = page.waitForRequest('**/api/approvals/*/decision');
+  await page.locator('#apNo').click();
+  expect((await request).postDataJSON()).toEqual({ decision: 'reject' });
+  await expect(page.locator('#toasts')).toContainText('却下・未確定：重機 安全離隔チェック');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('却下されたため、アラートは送信していません');
+  await expect(page.locator('#toasts')).not.toContainText('旋回一時停止（デモ）');
+  await expect(page.locator('.task[data-sc="safety"]')).not.toHaveClass(/done/);
+  expect(await excavatorPaused(page)).toBe(false);
+  await expect.poll(() => pendingCount(page)).toBe(before);
+});
+
+/* ---- 別の利用者が先に判断した場合 ---- */
+
+// サーバは書き込み系の Origin を検査する。APIから直接送る場合は明示する。
+const ORIGIN = { origin: 'http://127.0.0.1:7440' };
+
+async function decideElsewhere(page: Page, id: string, decision: 'approve' | 'reject') {
+  const res = await page.request.post(`/api/approvals/${id}/decision`, {
+    headers: ORIGIN,
+    data: { decision },
+  });
+  expect(res.status()).toBe(200);
+}
+
+/** 承認モーダルまで進め、登録された承認依頼の id を返す。 */
+async function openAsbuiltApproval(page: Page) {
+  const registered = page.waitForResponse('**/api/sites/*/runs', { timeout: 150_000 });
+  await runAsbuiltUntilApproval(page);
+  const body = (await (await registered).json()) as { run: { approval: { id: string } } };
+  return body.run.approval.id;
+}
+
+test('保留する前に他の利用者が承認していた場合は、承認待ちに残ると表示しない', async ({ page }) => {
+  await login(page);
+  const id = await openAsbuiltApproval(page);
+  await decideElsewhere(page, id, 'approve');
+  await page.locator('#apHold').click();
+  await expect(page.locator('#toasts')).toContainText('他の利用者が承認済みです');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('他の利用者が承認済みです');
+  await expect(lastMessage(page)).not.toContainText('承認待ちのまま');
+  await expect(page.locator('#toasts')).not.toContainText('承認待ちに残っています');
+  await expect(page.locator('.task[data-sc="asbuilt"]')).not.toHaveClass(/done/);
+});
+
+test('判断の送信前に他の利用者が却下していた場合は、送信失敗や承認と区別する', async ({ page }) => {
+  await login(page);
+  const id = await openAsbuiltApproval(page);
+  await decideElsewhere(page, id, 'reject');
+  const response = page.waitForResponse('**/api/approvals/*/decision');
+  await page.locator('#apYes').click();
+  expect((await response).status()).toBe(409);
+  await expect(page.locator('#toasts')).toContainText('他の利用者が却下済みです');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('他の利用者が却下済みです');
+  await expect(lastMessage(page)).not.toContainText('却下ではありません');
+  await expect(page.locator('#toasts')).not.toContainText('承認しました');
+  await expect(page.locator('#mReport')).not.toHaveClass(/show/);
+});
+
+test('承認画面で判断済みの依頼を操作すると、他の利用者が判断済みと表示して一覧を更新する', async ({
+  page,
+}) => {
+  await login(page);
+  const registered = await page.request.post('/api/sites/site-a/runs', {
+    headers: ORIGIN,
+    data: { task: 'asbuilt' },
+  });
+  expect(registered.ok()).toBe(true);
+  const { run } = (await registered.json()) as { run: { approval: { id: string } } };
+  const id = run.approval.id;
+  await login(page); // 画面の一覧へ登録内容を取り込む
+  await page.locator('#nav .nb[data-pg="approvals"]').click();
+  const approve = page.locator(`#apPend [data-dec="${id}"][data-ok="1"]`);
+  await expect(approve).toBeVisible();
+  await decideElsewhere(page, id, 'reject');
+  await approve.click();
+  await expect(page.locator('#toasts')).toContainText('他の利用者が判断済みです（却下済み）');
+  await expect(approve).toHaveCount(0);
+  await expect(page.locator('#apHist')).toContainText(id);
+});
+
+/* ---- ホームの実行件数グラフ ---- */
+
+type Activity = {
+  weeklyRuns: Array<{ weekStart: string; count: number }>;
+  runsByTask30d: { asbuilt: number; safety: number };
+};
+
+async function serverActivity(page: Page) {
+  const res = await page.request.get('/api/dashboard');
+  expect(res.ok()).toBe(true);
+  return ((await res.json()) as { activity: Activity }).activity;
+}
+
+async function expectCharts(page: Page, activity: Activity) {
+  const { asbuilt, safety } = activity.runsByTask30d;
+  const legend = page.locator('#donutLeg');
+  await expect(legend.locator('[data-task="asbuilt"] b')).toHaveText(String(asbuilt));
+  await expect(legend.locator('[data-task="safety"] b')).toHaveText(String(safety));
+  await expect(legend.locator('[data-task="earthwork"] b')).toHaveText('デモのみ');
+  await expect(legend.locator('[data-task="inspect"] b')).toHaveText('デモのみ');
+  await expect(page.locator('#chDonut')).toContainText(String(asbuilt + safety));
+  const bars = page.locator('#chWeek rect[data-week]');
+  await expect(bars).toHaveCount(8);
+  const shown = await bars.evaluateAll((els) =>
+    els.map((el) => ({
+      weekStart: el.getAttribute('data-week'),
+      count: Number(el.getAttribute('data-count')),
+    })),
+  );
+  expect(shown).toEqual(activity.weeklyRuns);
+  const dash = page.locator('#pg-dash');
+  await expect(dash).toContainText('AI実行件数（週次・直近8週）');
+  await expect(dash).toContainText('業務別 AI実行件数（直近30日）');
+  await expect(dash).not.toContainText('削減時間（全現場・週次');
+  await expect(page.locator('#chWeek')).not.toContainText('W40');
+}
+
+test('ホームのグラフはサーバの実行件数を表示し、実行・遷移・ロール切替後も保つ', async ({
+  page,
+}) => {
+  await asManagerIdentity(page);
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
+  const before = await serverActivity(page);
+  await expectCharts(page, before);
+
+  await runAsbuiltUntilApproval(page);
+  await page.locator('#apHold').click();
+  await expect(page.locator('#agState')).toContainText('待機中');
+  const after = await serverActivity(page);
+  expect(after.runsByTask30d.asbuilt).toBe(before.runsByTask30d.asbuilt + 1);
+
+  await page.locator('#nav .nb[data-pg="dash"]').click();
+  await expectCharts(page, after);
+
+  await page.locator('#roleBtn').click();
+  await page.locator('#roleMenu .ritem[data-r="hq"]').click();
+  await expect(page.locator('#dashHello')).toContainText('本社');
+  await expectCharts(page, after);
+});
+
+/** bootstrap の activity を差し替える（undefined は項目なしの応答）。 */
+async function stubActivity(page: Page, activity: Activity | undefined) {
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { dashboard: { activity?: Activity } };
+    body.dashboard.activity = activity;
+    await route.fulfill({ response, json: body });
+  });
+}
+
+test('ホームのグラフは全て0件なら「実行なし」と表示する', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await stubActivity(page, {
+    weeklyRuns: Array.from({ length: 8 }, (_, i) => ({
+      weekStart: `2026-01-${String(i + 1).padStart(2, '0')}`,
+      count: 0,
+    })),
+    runsByTask30d: { asbuilt: 0, safety: 0 },
+  });
+  await login(page);
+  await expect(page.locator('#chWeek')).toContainText('実行なし');
+  await expect(page.locator('#chDonut')).toContainText('実行なし');
+  await expect(page.locator('#donutLeg [data-task="earthwork"] b')).toHaveText('デモのみ');
+  const markup = await page.locator('#chWeek, #chDonut').evaluateAll((els) => {
+    return els.map((el) => el.innerHTML).join('');
+  });
+  expect(markup).not.toContain('NaN');
+  expect(errors).toEqual([]);
+});
+
+test('ホームのグラフは activity が無い応答では「未取得」と表示し、固定値を出さない', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await stubActivity(page, undefined);
+  await login(page);
+  await expect(page.locator('#chWeek')).toHaveText('未取得');
+  await expect(page.locator('#chDonut')).toContainText('未取得');
+  await expect(page.locator('#donutLeg [data-task="asbuilt"] b')).toHaveText('—');
+  await expect(page.locator('#donutLeg [data-task="safety"] b')).toHaveText('—');
+  await expect(page.locator('#kpis')).toContainText('現場数');
+  expect(errors).toEqual([]);
 });

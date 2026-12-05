@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { buildApp } from '../../src/api/app';
 import { loadConfig } from '../../src/api/config';
 import { appendAudit, verifyAuditChain } from '../../src/api/audit';
+import type { Dashboard } from '../../src/shared/types';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -134,6 +135,17 @@ describe('Spatial Agent Studio API', () => {
         await get('/api/dashboard', '192.0.2.50', `198.51.100.${i}`);
       }
       expect((await get('/api/dashboard', '192.0.2.50', '198.51.100.200')).statusCode).toBe(429);
+    });
+
+    it('counts IPv6 clients per /64 and IPv4-mapped addresses as IPv4', async () => {
+      for (let i = 1; i <= 3; i += 1) {
+        expect((await get('/api/dashboard', `2001:db8:aa:1::${i}`)).statusCode).toBe(401);
+      }
+      expect((await get('/api/dashboard', '2001:db8:aa:1:9999::1')).statusCode).toBe(429);
+      expect((await get('/api/dashboard', '2001:db8:aa:2::1')).statusCode).toBe(401);
+
+      for (let i = 0; i < 3; i += 1) await get('/api/dashboard', '192.0.2.70');
+      expect((await get('/api/dashboard', '::ffff:192.0.2.70')).statusCode).toBe(429);
     });
 
     it('applies a stricter separate limit to /api/auth/* without writing audit rows', async () => {
@@ -485,6 +497,82 @@ describe('Spatial Agent Studio API', () => {
     expect(body.audit.ok).toBe(true);
     expect(body.session.ttlHours).toBe(8);
     expect(JSON.stringify(body)).not.toContain('@');
+  });
+
+  it('shares the login attempt counter across an IPv6 /64', async () => {
+    const attempt = (remoteAddress: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        remoteAddress,
+        payload: { email: 'v6-throttle@example.org', password: 'wrong' },
+      });
+    for (let i = 1; i <= 5; i += 1) {
+      expect((await attempt(`2001:db8:bb:1::${i}`)).statusCode).toBe(401);
+    }
+    const blocked = await attempt('2001:0db8:00bb:0001:ffff::1');
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.json().error.code).toBe('TOO_MANY_ATTEMPTS');
+    expect((await attempt('2001:db8:bb:2::1')).statusCode).toBe(401);
+  });
+
+  it('reports run activity by Monday-based Tokyo weeks and by task', async () => {
+    const cookie = await login('manager@example.com', 'SasManager!2026');
+    const activity = async (): Promise<Dashboard['activity']> => {
+      const res = await app.inject({ method: 'GET', url: '/api/dashboard', headers: auth(cookie) });
+      expect(res.statusCode).toBe(200);
+      return res.json().activity;
+    };
+    const before = await activity();
+    expect(before.weeklyRuns).toHaveLength(8);
+    const starts = before.weeklyRuns.map((w) => Date.parse(`${w.weekStart}T00:00:00+09:00`));
+    for (let i = 0; i < starts.length; i += 1) {
+      // JST の月曜 00:00 は UTC の日曜 15:00。
+      expect(new Date(starts[i]!).getUTCDay()).toBe(0);
+      if (i > 0) expect(starts[i]! - starts[i - 1]!).toBe(7 * 86_400_000);
+    }
+    // 最後の週は現在を含む。
+    expect(Date.now() - starts[7]!).toBeGreaterThanOrEqual(0);
+    expect(Date.now() - starts[7]!).toBeLessThan(7 * 86_400_000);
+
+    const client = new Client({ connectionString: TEST_DB });
+    await client.connect();
+    const ids: string[] = [];
+    try {
+      const insert = async (task: string, createdAt: number) => {
+        const res = await client.query<{ id: string }>(
+          `INSERT INTO runs (site_id, task, requested_by, result, steps, created_at)
+           SELECT 'site-c', $1, id, '{}'::jsonb, '[]'::jsonb, $2 FROM users
+            WHERE email = 'manager@example.com'
+           RETURNING id`,
+          [task, new Date(createdAt)],
+        );
+        ids.push(res.rows[0]!.id);
+      };
+      // 月曜 00:00 JST ちょうどはその週、1秒前（日曜 23:59:59 JST）は前の週。
+      await insert('asbuilt', starts[4]!);
+      await insert('safety', starts[4]! - 1000);
+      // 30日より前は種類別の件数に入らない（週次の8週には入る）。
+      await insert('safety', Date.now() - 40 * 86_400_000);
+
+      const after = await activity();
+      const delta = after.weeklyRuns.map((w, i) => w.count - before.weeklyRuns[i]!.count);
+      expect(delta[4]).toBe(1);
+      expect(delta[3]).toBe(1);
+      expect(delta.reduce((a, b) => a + b, 0)).toBe(3);
+      expect(after.runsByTask30d.asbuilt - before.runsByTask30d.asbuilt).toBe(1);
+      expect(after.runsByTask30d.safety - before.runsByTask30d.safety).toBe(1);
+
+      const boot = await app.inject({
+        method: 'GET',
+        url: '/api/bootstrap',
+        headers: auth(cookie),
+      });
+      expect(boot.json().dashboard.activity).toEqual(after);
+    } finally {
+      await client.query('DELETE FROM runs WHERE id = ANY($1::uuid[])', [ids]);
+      await client.end();
+    }
   });
 
   describe('production auth hardening', () => {
