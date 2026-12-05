@@ -607,7 +607,7 @@ setInterval(()=>{if(AG.running&&!AG.paused)$('#mTime').textContent=((performance
 /* ---------- audit (hash chain) ---------- */
 const AUD=[];let prevHash='GENESIS';
 function fnv(s){let h1=0x811c9dc5,h2=0x9747b28c;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1^=c;h1=Math.imul(h1,0x01000193)>>>0;h2^=c;h2=Math.imul(h2,0x5bd1e995)>>>0;h2^=h2>>>13}return(h1>>>0).toString(16).padStart(8,'0')+(h2>>>0).toString(16).padStart(8,'0')}
-function audit(actor,type,detail){const e={seq:AUD.length+1,ts:new Date().toISOString(),actor,type,detail,prev:prevHash};e.hash=fnv(JSON.stringify(e));prevHash=e.hash;AUD.push(e);SAS.emit('audit',e);
+function audit(actor,type,detail){if(window.__SAS_REAL__)return;/* 実データモードの監査はサーバ記録のみ */const e={seq:AUD.length+1,ts:new Date().toISOString(),actor,type,detail,prev:prevHash};e.hash=fnv(JSON.stringify(e));prevHash=e.hash;AUD.push(e);SAS.emit('audit',e);
   const col=actor.startsWith('AI:Claude')?'#f0956a':actor.startsWith('AI:OpenAI')?'#36d6ad':actor==='HUMAN'?'#3ee07f':'#9fb0d8';const short=actor==='HUMAN'?'人':actor==='SYSTEM'?'SYS':actor.replace('AI:','');
   const d=document.createElement('div');d.className='au';d.style.setProperty('--c',col);d.innerHTML=`<span class="t">${nowStr()}</span><span class="a" style="color:${col}">${short}</span><span>${esc(type)}：${esc(detail)}</span><span class="h">#${e.seq} ${e.hash}</span>`;
   const l=$('#audList');l.prepend(d);while(l.children.length>150)l.lastChild.remove();$('#nAud').textContent=AUD.length}
@@ -702,7 +702,7 @@ function updateApproveRole(){const d=ROLE.defs[ROLE.cur];const can=d.approve;$('
   $('#apRole').innerHTML=can?`承認者：${d.n}（${d.grp}）`:`<span style="color:var(--am)">「${d.n}」には承認権限がありません</span>`}
 $('#apSwitch').addEventListener('click',()=>setRole('agent'));
 const APPROVALS=[];
-async function approve(spec){if(window.__SAS_REAL__&&window.__SAS_REAL__.approve)return window.__SAS_REAL__.approve(spec);
+async function approve(spec){if(window.__SAS_REAL__&&window.__SAS_REAL__.approve){const r=await window.__SAS_REAL__.approve(spec);if(AG.abort)throw new Abort();return r}
   tlAdd('verify','人間承認待ち','shield');audit(aiActor('verify'),'APPROVAL_REQUEST',spec.title);
   const rec={id:'AP-'+String(APPROVALS.length+101),site:'現場A',title:spec.title,desc:spec.desc,risk:spec.risk||'中',kv:spec.kv||[],img:spec.img,task:SC_NAME[AG.task]||'',model:AG.model,status:'pending',req:new Date().toISOString()};
   APPROVALS.push(rec);SAS.emit('approval',rec);SAS.emit('notify',{ic:'shield',c:'#ffb547',title:'承認依頼：'+spec.title,body:`${MNAME[whoFor('verify')]} が作成（影響度：${rec.risk}）。現場代理人の承認が必要です。`,act:'approvals'});
@@ -910,10 +910,10 @@ async function runScenario(key,userText){
   try{if(C.VER.idx!==C.VER.list.length-1){await phase('perceive');await say('perceive',`表示中の3DGS版（${C.VER.list[C.VER.idx].d}）が最新ではありません。最新版（${C.VER.list[C.VER.list.length-1].d}）に切り替えてから作業します。`);await clickEl('#verBar .vchip:last-of-type','4D：最新版に切替');await wait(400)}
     await SC[key]();ok=true;$(`.task[data-sc="${key}"]`).classList.add('done');tlAdd('verify','完了','checkc');toast(`タスク完了：${SC_NAME[key]}`,'checkc','#3ee07f')}
   catch(e){if(e instanceof Abort){bubble('ai',whoFor('verify'),null,'ユーザー操作により停止しました。途中までの計測結果は保持しています。');tlAdd('verify','停止','stop');audit('HUMAN','STOP',SC_NAME[key])}
-    else{console.error(e);bubble('ai',whoFor('verify'),null,'エラーが発生したため中断しました：'+esc(e.message));toast('エラー：'+e.message,'alert','#ff5d6c')}}
+    else{console.error(e);bubble('ai',whoFor('verify'),null,'エラーが発生したため中断しました：'+esc(e.message));toast('エラー：'+esc(e.message),'alert','#ff5d6c')}}
   finally{AG.running=false;AG.paused=false;AG.abort=false;$$('.task').forEach(t=>t.classList.remove('running'));$('#agState').className='st';$('#agState').innerHTML='<i></i>待機中';$('#loop').classList.remove('run');$$('#loop .node').forEach(n=>n.classList.remove('on'));
     vp.classList.remove('autopilot');$('#banner').classList.remove('show');curEl.classList.remove('show');$('#cPause').disabled=true;$('#cStop').disabled=true;$('#cPause').innerHTML=icon('pause');ST.hi.clear();if(TOOL.cur!=='select')setTool('select');
-    audit('SYSTEM','TASK_END',`${SC_NAME[key]} ${ok?'完了':'中断'} steps=${AG.steps} actions=${AG.acts} tools=${AG.tools}`);SAS.emit('task',{key,state:ok?'done':'stop',tok:AG.tok});if(ok)SAS.emit('notify',{ic:'checkc',c:'#3ee07f',title:`AIタスク完了：${SC_NAME[key]}`,body:`${MNAME[whoFor('reason')]}・UI操作${AG.acts}回／ツール${AG.tools}回。結果はレポートに登録されています。`,act:'report'});con(`タスク${ok?'完了':'終了'}：${SC_NAME[key]}`)}
+    audit('SYSTEM','TASK_END',`${SC_NAME[key]} ${ok?'完了':'中断'} steps=${AG.steps} actions=${AG.acts} tools=${AG.tools}`);SAS.emit('task',{key,state:ok?'done':'stop',tok:AG.tok});if(ok)SAS.emit('notify',{ic:'checkc',c:'#3ee07f',title:`AIタスク完了：${SC_NAME[key]}`,body:`${MNAME[whoFor('reason')]}・UI操作${AG.acts}回／ツール${AG.tools}回。${window.__SAS_REAL__&&window.__SAS_REAL__.demoOnly(key)?'この業務はデモのみです（保存されません）':'結果はレポートに登録されています'}。`,act:'report'});con(`タスク${ok?'完了':'終了'}：${SC_NAME[key]}`)}
 }
 $$('.task').forEach(t=>t.addEventListener('click',()=>runScenario(t.dataset.sc)));
 function route(s){if(/出来形|ヒート|設計面|偏差|仕上/.test(s))return'asbuilt';if(/土量|体積|切土|運搬|残土|土工/.test(s))return'earthwork';if(/安全|離隔|危険|重機|旋回|作業員|ヒヤリ|バックホウ/.test(s))return'safety';if(/護岸|ひび|亀裂|点検|変状|クラック/.test(s))return'inspect';if(/盛土/.test(s))return'asbuilt';return null}
@@ -1187,8 +1187,9 @@ P.dash={init(){
     <div class="card"><h3>${icon('spark')}業務別 AI処理件数</h3><div style="display:flex;align-items:center;gap:14px"><svg id="chDonut" viewBox="0 0 140 140" width="140" height="140" style="flex:none"></svg><div class="leg" id="donutLeg" style="flex:1"></div></div></div>
     <div class="card"><h3>${icon('bell')}アクティビティ<span class="r live"><i></i>LIVE（模擬）</span></h3><div class="feed" id="feed"></div></div></div>`;
   $('#sites').innerHTML=SITES.map(s=>`<div class="site" style="--c:${s.c}"><canvas width="300" height="104"></canvas>${s.live?`<span class="lv">${icon('cube')} 3Dビュー対応</span>`:''}${s.al?`<span class="al">${icon('hazard')}アラート</span>`:''}<div class="sb"><b>現場${s.id}　${s.n}</b><div class="sm"><span class="pill" style="--c:${s.c}">${icon('calendar')}撮影 ${s.last}</span><span class="pill">${icon('spark')}${s.ai}</span></div><div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--tx3);margin-top:6px"><span>進捗</span><span style="font-family:var(--mono)">${s.prog}%</span></div><div class="prog"><i data-w="${s.prog}"></i></div></div></div>`).join('');
+  thumbs.length=0;
   $$('#sites .site').forEach((el,i)=>{thumbs.push({cv:el.querySelector('canvas'),pts:genSite(SITES[i].type),o:i*1.3});el.addEventListener('click',()=>SITES[i].live?goto('viewer'):toast(`現場${SITES[i].id}の3Dデータはこのサンプルには含まれていません（現場Aのみ）`,'info','#9fb0d8'))});
-  setInterval(()=>{if(page!=='dash')return;const n={...LIVE_POOL[Math.floor(Math.random()*LIVE_POOL.length)],t:new Date(),demo:true};notify(n)},12000);
+  if(!P.dash._timer)P.dash._timer=setInterval(()=>{if(page!=='dash')return;const n={...LIVE_POOL[Math.floor(Math.random()*LIVE_POOL.length)],t:new Date(),demo:true};notify(n)},12000);
 },refresh(){
   const d=A.ROLE.defs[A.ROLE.cur];$('#dashHello').textContent=`ホーム ─ ${d.n}`;
   const kp=[['cube','#38e1ff','稼働現場',5,'現場',''],['drone','#8b7bff','今週の3D更新',11+S.newVer,'版','+'+(2+S.newVer)],['spark','#3ee07f','AI下書き（今週）',27+A.REP.length,'件','+'+A.REP.length],['shield','#ffb547','承認待ち',pending(),'件',''],['hazard','#ff5d6c','安全アラート（今週）',2+S.alerts,'件',''],['clock','#ff7ad9','削減時間（今週・試算）',38.5+S.tasks*0.8,'h','']];

@@ -352,6 +352,81 @@
     }
   }
 
+  /* 統制画面：実データモードではサーバの記録だけを表示し、検証もサーバに任せる。 */
+  function renderGovAudit() {
+    const box = $('#gAud');
+    if (!box) return;
+    // state.audit は seq の降順。直近36件を古い順に並べる。
+    const rows = state.audit
+      .slice(0, 36)
+      .reverse()
+      .map(
+        (e) =>
+          `<tr data-seq="${e.seq}"><td class="mono">${e.seq}</td><td class="mono">${esc(new Date(e.ts).toLocaleTimeString('ja-JP', { hour12: false }))}</td><td style="font-size:11px">${esc(e.actor)}</td><td class="mono">${esc(e.type)}</td><td style="font-size:11px;max-width:300px">${esc(e.detail)}</td><td class="mono">${esc(shortHash(e.prev))} → ${esc(shortHash(e.hash))}</td></tr>`,
+      )
+      .join('');
+    box.innerHTML = `<table class="tbl" id="audTbl"><thead><tr><th>#</th><th>時刻</th><th>主体</th><th>種別</th><th>内容</th><th>ハッシュ（前 → 自）</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  async function reloadGovAudit() {
+    const res = await api('/audit');
+    applyAudit(res.events || [], res.verify || null);
+    renderGovAudit();
+  }
+
+  async function verifyServerChain() {
+    const out = $('#chainRes');
+    if (!out) return;
+    out.innerHTML = '<span style="color:var(--cy)">サーバで検証中…</span>';
+    try {
+      await reloadGovAudit();
+      const { verify } = await api('/audit/verify');
+      state.verify = verify;
+      $$('#audTbl tbody tr').forEach((tr) => {
+        tr.className = !verify.ok && Number(tr.dataset.seq) >= verify.firstBadSeq ? 'ng' : 'ok';
+      });
+      out.innerHTML = verify.ok
+        ? `<span style="color:var(--gr)">サーバ検証OK：${Number(verify.checked)}件すべて整合（SHA-256）</span>`
+        : `<span style="color:var(--rd)">サーバ検証NG：seq ${Number(verify.firstBadSeq)} でハッシュ不整合</span>`;
+    } catch (err) {
+      out.innerHTML = `<span style="color:var(--am)">検証できませんでした（整合性は未確認）：${esc(err.message || '')}</span>`;
+    }
+  }
+
+  function useServerAuditOnGovernance() {
+    const page = A.P.governance;
+    const init = page.init;
+    const refresh = page.refresh;
+    page.init = () => {
+      init.call(page);
+      const verifyButton = $('#chV');
+      if (verifyButton) {
+        const fresh = verifyButton.cloneNode(true); // 画面内ハッシュ検証のリスナーを外す
+        verifyButton.replaceWith(fresh);
+        fresh.addEventListener('click', verifyServerChain);
+      }
+      const tamper = $('#chT');
+      const out = $('#chainRes');
+      if (!tamper || !out) return;
+      const reason =
+        '「改ざんを試す」は実データモードでは使えません（サーバの監査ログは追記専用で、書き換えできません）。';
+      tamper.disabled = true;
+      tamper.title = reason;
+      const note = document.createElement('div');
+      note.id = 'sasTamperNote';
+      note.style.cssText = 'font-size:11px;color:var(--tx3);margin-bottom:8px';
+      note.textContent = reason;
+      out.after(note);
+    };
+    page.refresh = () => {
+      refresh.call(page);
+      renderGovAudit();
+      reloadGovAudit().catch((err) => {
+        A.toast(`監査ログを再読込できませんでした：${esc(err.message || '')}`, 'alert', '#ffb547', 5000);
+      });
+    };
+  }
+
   function updateBadge() {
     const n = state.approvals.filter((a) => a.status === 'pending').length;
     const b = $('#apBadge');
@@ -872,6 +947,16 @@
       .join('');
   }
 
+  // 元の refresh は固定サンプル値を描くため、画面遷移・ロール切替のたびに実値で描き直す。
+  function keepRealKpis() {
+    const page = A.P.dash;
+    const refresh = page.refresh;
+    page.refresh = () => {
+      refresh.call(page);
+      renderKpis();
+    };
+  }
+
   function bindSiteCards() {
     $$('#sites .site').forEach((el, i) => {
       const site = state.sites[i];
@@ -982,49 +1067,122 @@
     return ok;
   }
 
-  async function realApprove() {
-    const task = A.AG.task === 'safety' ? 'safety' : 'asbuilt';
+  // サーバの /runs が受け付けるタスク。これ以外は画面内デモとして扱い、サーバに登録しない。
+  const SERVER_TASKS = ['asbuilt', 'safety'];
+  const DEMO_ONLY_LABEL = 'デモのみ（保存されません）';
+  const isDemoOnly = (task) => !SERVER_TASKS.includes(task);
+  let demoReportSeq = 0;
+
+  function setDemoNotice(on) {
+    let note = $('#sasApDemo');
+    if (!note) {
+      const body = $('#mApprove .mb');
+      if (!body) return;
+      note = document.createElement('div');
+      note.id = 'sasApDemo';
+      note.className = 'note';
+      note.textContent = `${DEMO_ONLY_LABEL}：この業務はサーバ未対応です。承認・却下しても承認履歴・レポート・監査ログには残りません。`;
+      body.prepend(note);
+    }
+    note.hidden = !on;
+  }
+
+  async function demoApprove(spec) {
+    if (!state.user || !state.user.canApprove) {
+      A.toast(`${DEMO_ONLY_LABEL}：承認権限がないため確定操作はできません`, 'lock', '#ffb547', 4200);
+      return { ok: false };
+    }
+    showApprovalModal({
+      title: `【デモのみ】${spec.title}`,
+      summary: spec.desc,
+      risk: String(spec.risk || '').startsWith('高') ? 'high' : 'medium',
+      metrics: (spec.kv || []).map(([label, value]) => ({ label, value })),
+    });
+    setDemoNotice(true);
+    $$('#apYes, #apNo').forEach((button) => {
+      button.disabled = false;
+    });
+    const ok = await waitApproval();
+    hideApprovalModal();
+    if (!A.AG.abort) A.toast(`${DEMO_ONLY_LABEL}：サーバには何も記録していません`, 'info', '#ffb547', 4200);
+    return { ok, by: `${state.user.name || ''}（${DEMO_ONLY_LABEL}）`, at: new Date().toISOString() };
+  }
+
+  async function realApprove(spec) {
+    const task = A.AG.task;
+    if (isDemoOnly(task)) return demoApprove(spec);
     const site = siteById(state.selectedSiteId);
     if (!site) {
       A.toast('現場が選択されていません', 'alert', '#ffb547');
       return { ok: false };
     }
+    // API の失敗は「却下」ではない。例外にして、エージェントに失敗として説明させる。
+    const failed = (what, err) =>
+      new Error(
+        `${what}（却下ではありません）。承認画面で状態を確認してください。詳細: ${err.message || '不明なエラー'}`,
+      );
+    // 判断の送信後に画面の再読込だけが失敗しても、判断の失敗とは扱わない。
+    const reload = () =>
+      refreshAll().catch(() => {
+        A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
+      });
+    // 「停止」は却下ではなく保留。サーバへ判断を送らず pending のままにする。
+    const hold = async () => {
+      await reload();
+      A.toast('停止しました。承認依頼は保留（承認待ちのまま）です', 'clock', '#ffb547', 6000);
+      return { ok: false };
+    };
+
+    let ap;
     try {
       const res = await api(`/sites/${encodeURIComponent(site.id)}/runs`, {
         method: 'POST',
         body: JSON.stringify({ task }),
       });
-      const ap = res.run && res.run.approval;
+      ap = res.run && res.run.approval;
       if (!ap) throw new Error('承認データが返されませんでした');
-      if (!state.user || !state.user.canApprove) {
-        A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
-        await refreshAll();
-        return { ok: false };
-      }
-      showApprovalModal(ap);
-      const ok = await waitApproval();
-      hideApprovalModal();
-      const decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
+    } catch (err) {
+      throw failed('承認依頼の登録を確認できませんでした', err);
+    }
+    if (A.AG.abort) return hold();
+    if (!state.user || !state.user.canApprove) {
+      A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
+      await reload();
+      return { ok: false };
+    }
+    showApprovalModal(ap);
+    setDemoNotice(false);
+    const ok = await waitApproval();
+    hideApprovalModal();
+    // 停止ボタンは abort を立ててから承認待ちを解除するため、ここで却下と判別できる。
+    if (A.AG.abort) return hold();
+    let decision;
+    try {
+      decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
         method: 'POST',
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
-      await refreshAll();
-      A.toast(
-        ok ? '承認しました。レポートを登録しました。' : '却下しました。監査ログに記録しました。',
-        ok ? 'checkc' : 'x',
-        ok ? '#3ee07f' : '#ff5d6c',
-        3600,
-      );
-      return {
-        ok,
-        by: (decision.approval && decision.approval.decidedBy && decision.approval.decidedBy.name) || (state.user && state.user.name) || '',
-        at: (decision.approval && decision.approval.decidedAt) || new Date().toISOString(),
-      };
     } catch (err) {
-      hideApprovalModal();
-      A.toast(err.message || '承認処理に失敗しました', 'alert', '#ff5d6c', 5000);
-      return { ok: false };
+      await reload();
+      throw failed('承認判断の送信結果を確認できませんでした', err);
     }
+    // 送信中に「停止」が押されても判断はサーバで確定済み。停止扱いにせず結果を反映する。
+    if (A.AG.abort) {
+      A.AG.abort = false;
+      A.toast('判断は送信済みのため取り消せません。結果を反映します', 'info', '#ffb547', 5000);
+    }
+    await reload();
+    A.toast(
+      ok ? '承認しました。レポートを登録しました。' : '却下しました。監査ログに記録しました。',
+      ok ? 'checkc' : 'x',
+      ok ? '#3ee07f' : '#ff5d6c',
+      3600,
+    );
+    return {
+      ok,
+      by: (decision.approval && decision.approval.decidedBy && decision.approval.decidedBy.name) || (state.user && state.user.name) || '',
+      at: (decision.approval && decision.approval.decidedAt) || new Date().toISOString(),
+    };
   }
 
   async function realDecide(id, ok) {
@@ -1037,14 +1195,30 @@
         method: 'POST',
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
-      await refreshAll();
-      A.toast(ok ? '承認しました' : '却下しました', ok ? 'checkc' : 'x', ok ? '#3ee07f' : '#ff5d6c');
     } catch (err) {
-      A.toast(err.message || '判断の送信に失敗しました', 'alert', '#ff5d6c', 5000);
+      A.toast(esc(err.message || '判断の送信に失敗しました'), 'alert', '#ff5d6c', 5000);
+      return;
     }
+    A.toast(ok ? '承認しました' : '却下しました', ok ? 'checkc' : 'x', ok ? '#3ee07f' : '#ff5d6c');
+    // 判断は確定済み。再読込の失敗を判断の失敗として表示しない。
+    await refreshAll().catch(() => {
+      A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
+    });
   }
 
-  async function realAddReport() {
+  async function realAddReport(report) {
+    if (report && isDemoOnly(report.type)) {
+      // 画面内にだけ表示する。次の再読込（applyReports）でサーバの記録に置き換わる。
+      const demo = {
+        ...report,
+        id: `DEMO-${++demoReportSeq}`,
+        title: `【${DEMO_ONLY_LABEL}】${report.title}`,
+        at: new Date().toISOString(),
+        model: 'demo',
+      };
+      A.REP.push(demo);
+      return demo;
+    }
     const reports = await api('/reports');
     state.reports = reports.reports || [];
     applyReports(state.reports);
@@ -1052,6 +1226,17 @@
   }
 
   /* ---------------- refresh / boot ---------------- */
+
+  function markDemoOnlyTasks() {
+    $$('.task').forEach((el) => {
+      if (!isDemoOnly(el.dataset.sc) || el.querySelector('.sas-demo-only')) return;
+      const note = document.createElement('small');
+      note.className = 'sas-demo-only';
+      note.style.color = 'var(--am)';
+      note.textContent = DEMO_ONLY_LABEL;
+      el.appendChild(note);
+    });
+  }
 
   async function loadData() {
     const [boot, approvals, reports, audit] = await Promise.all([
@@ -1082,7 +1267,6 @@
     if (A.getPage() === 'dash') {
       A.P.dash.init();
       A.P.dash.refresh();
-      renderKpis();
       bindSiteCards();
     } else if (A.getPage() === 'approvals') {
       A.P.approvals.init();
@@ -1127,7 +1311,6 @@
     if (A.getPage() === 'dash') {
       A.P.dash.init();
       A.P.dash.refresh();
-      renderKpis();
       bindSiteCards();
     }
     updateSiteSelector();
@@ -1158,7 +1341,11 @@
       approve: realApprove,
       decide: realDecide,
       addReport: realAddReport,
+      demoOnly: isDemoOnly,
     };
+    markDemoOnlyTasks();
+    useServerAuditOnGovernance();
+    keepRealKpis();
     window.SAS.on('ready', () => setTimeout(afterBoot, 120));
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
