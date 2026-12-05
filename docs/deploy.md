@@ -116,7 +116,26 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 ```
 
 - タイマー：`deploy/systemd/spatial-agent-studio-health.{service,timer}`（OnBoot+2min / 5分ごと）。
-- 通知は未接続（本番昇格時に Webhook/メールを定義）。失敗は `journalctl --user -u spatial-agent-studio-health.service` で確認。
+- 通知は未接続（通知先は未決定）。失敗は `journalctl --user -u spatial-agent-studio-health.service` で確認。
+
+### 運用状態の確認・定期検査
+
+```bash
+scripts/ops-status.sh   # 読み取り専用。timer の直近結果・次回実行・各状態ファイルを一覧。失敗があれば非0
+```
+
+| timer | 内容 | 実行元 |
+| :-- | :-- | :-- |
+| `…-verify-backup.timer` / `…-verify-backup-prod.timer` | 週次の復元確認 | Staging 専用 clone / メイン checkout |
+| `…-audit-deps.timer` | 週次の依存脆弱性検査（結果は `OK` / `VULNERABLE` / `FETCH_FAILED`、実行中・中断は `RUNNING`） | Staging 専用 clone |
+
+新しい timer の導入は、この版を `release.sh staging` と `release.sh prod` で反映した後に行います（unit は各
+checkout のスクリプトを参照します）。`deploy/systemd/` の `verify-backup`・`verify-backup-prod`・`audit-deps` の
+`.service` と `.timer` を `~/.config/systemd/user/` へコピーし、`systemctl --user daemon-reload` の後に
+各 timer を `enable --now` します。依存検査の対象は Staging の lockfile です（本番が遅れている間の本番側は対象外）。
+
+状態ファイルは `~/.local/state/spatial-agent-studio/` にあります。強制終了で一時DB（`sas_restore_check_` で始まる）が
+残った場合は、名前を確認して手動で削除してください。
 
 ---
 
@@ -151,7 +170,6 @@ clone 後に `env -u NODE_ENV pnpm install --frozen-lockfile --prod=false` を�
 反映後は間を空けずに `release.sh staging <SHA>` を実行します。移行時の初回は、新しい `release.sh` を含む
 worktree から実行してください（旧版は `staging` でもメイン checkout を進めます）。
 `<commit>` には SHA を指定します（専用 clone のローカル `main` は更新されません）。
-定期実行は上記の3つ（Staging 用）です。
 監査ログの書き出しは `~/.local/share/spatial-agent-studio/audit-exports/`（所有者のみ、365世代）。
 本番の監査ログの定期書き出しは、保存方針の承認が必要なため未設定です。
 
@@ -216,45 +234,24 @@ pnpm run dev:api   # 7440
 
 ### Preview（7450）
 
-DBを準備：
+Staging API は systemd の `spatial-agent-studio.service` が専用 clone から起動します（§2.8）。
+手動で別プロセスを起動しないでください（ポートが重複します）。反映は `scripts/release.sh staging <SHA>` です。
 
 ```bash
-DB='postgresql:///spatial_agent_studio_preview?host=/var/run/postgresql'
-DATABASE_URL="$DB" pnpm run db:migrate
-DATABASE_URL="$DB" pnpm run db:seed
+systemctl --user restart spatial-agent-studio.service
+journalctl --user -u spatial-agent-studio.service -n 50 --no-pager
 ```
 
-API起動：
+### Tunnel
 
 ```bash
-nohup env \
-  NODE_ENV=production \
-  PORT=7450 HOST=127.0.0.1 \
-  APP_ORIGIN=https://spatial-agent-studio-preview.pages.dev \
-  CORS_ORIGINS=https://spatial-agent-studio-preview.pages.dev,https://8b5bf4d3.spatial-agent-studio-preview.pages.dev \
-  COOKIE_SECURE=true \
-  DATABASE_URL='postgresql:///spatial_agent_studio_preview?host=/var/run/postgresql' \
-  node_modules/.bin/tsx src/api/server.ts \
-  > /tmp/sas-preview-api.log 2>&1 &
+systemctl --user restart spatial-agent-studio-cloudflared.service
+journalctl --user -u spatial-agent-studio-cloudflared.service -n 50 --no-pager
 ```
 
-ログ：`/tmp/sas-preview-api.log`
+常設化の手順は §2.5 を参照してください（同節の記載のとおり、サービスの有効化は人間が実行します）。
 
-### Tunnel起動
-
-```bash
-nohup /usr/local/bin/cloudflared --no-autoupdate \
-  --config deploy/cloudflared/config.yml tunnel run \
-  > /tmp/sas-tunnel.log 2>&1 &
-```
-
-ログ：`/tmp/sas-tunnel.log`
-
-> 現在はPreview検証のため `nohup` で起動しています。常設化する場合は
-> `deploy/systemd/spatial-agent-studio.service` と
-> `deploy/systemd/spatial-agent-studio-cloudflared.service` を
-> `~/.config/systemd/user/` にコピーし、`systemctl --user enable --now` を人間が実行してください
-> （ハーネスポリシーによりAIからのサービス操作は制限されています）。
+---
 
 ## 4. 検証
 
@@ -296,8 +293,8 @@ curl -s -i -X OPTIONS https://sas-api.mirai-dx-platform.com/api/bootstrap \
 
 - **Pages**：直前のデプロイURL（`https://<hash>.spatial-agent-studio-preview.pages.dev`）を確認し、
   必要なら同じビルドを `wrangler pages deploy` で再配備。DBは変更されません。
-- **API**：`/tmp/sas-preview-api.log` を確認し、プロセスを停止して同じコマンドで再起動。
-- **Tunnel**：`/tmp/sas-tunnel.log` を確認し、再起動。
+- **API**：`journalctl --user -u spatial-agent-studio.service` を確認し、§2.8 の切り戻しを実行。
+- **Tunnel**：`journalctl --user -u spatial-agent-studio-cloudflared.service` を確認し、再起動。
 - **DB**：Previewはサンプルデータのみ。`ALLOW_DB_RESET=1` + `spatial_agent_studio_preview` で
   reset → migrate → seed により再現可能。既存データの削除は検証DBに限定。
 

@@ -6,9 +6,10 @@
 | :-- | :-- | :-- |
 | 開発・ローカル確認 | `spatial_agent_studio` | Unix socket peer（OSユーザー） |
 | 自動テスト | `spatial_agent_studio_test` | Unix socket peer（または `TEST_DATABASE_URL`） |
-| Cloudflare Preview | `spatial_agent_studio_preview` | Unix socket peer（APIプロセスのみ） |
+| Staging（Cloudflare Preview） | `spatial_agent_studio_preview` | Unix socket peer（APIプロセスのみ） |
+| 本番 | `spatial_agent_studio_prod` | Unix socket peer（APIプロセスのみ） |
 
-本番用DBは作成していません。Preview APIは `spatial_agent_studio_preview` にのみ接続します。
+Staging API は `_preview`、本番 API は `_prod` にのみ接続します。どちらもサンプルデータのみです。
 
 ### 接続設定
 
@@ -92,7 +93,7 @@ pnpm run db:seed
 ガード：
 
 - `ALLOW_DB_RESET=1` が必須。
-- DB名が `spatial_agent_studio` / `_test` / `_preview` / `_dev` のいずれかであること。
+- DB名が `spatial_agent_studio` / `_test` / `_preview` / `_dev` のいずれかであること（`_prod` は対象外）。
 - `DROP SCHEMA public CASCADE; CREATE SCHEMA public;` のみ。他DB・本番DBには実行しません。
 
 ## 5. 監査ログの整合性
@@ -112,6 +113,12 @@ pnpm run db:verify
 - 改ざん・欠番・並び替えは `firstBadSeq` で検出。
 
 ## 6. バックアップ・復旧
+
+### 定期取得と復元確認
+
+日次のバックアップは `scripts/backup-db.sh`（[deploy.md §2.6](deploy.md)）。週次の復元確認は
+`scripts/verify-backup.sh <staging|prod>` が、最新の dump を一時DB（`sas_restore_check_…`）へ復元して
+件数と監査ハッシュ連鎖を確認し、終了時に削除します。
 
 ### 取得
 
