@@ -73,3 +73,18 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - 承認者個人を監査に残す設計
 - ホームのサンプル値の明示または実データ化、文書整合
 - `scripts/load-test.mjs` は既定のレート上限に当たる可能性がある
+
+## 第3弾（#63）
+
+- #63 をマージし（main `1e538d4`）、Staging・本番へ反映した。直前版は `d11a2af`。判定は CONDITIONAL GO。migration なし。
+- 内容: ホームのグラフの実データ化、保留・停止と他者判断の表示、E2E 追加と高速化、レート制限の IPv6 /64、負荷試験の 429 区別、復元確認・運用状態一覧・依存監査、文書整合。
+- `ci/local-verify` success（head `b0be382`、全8工程）。
+- 独立レビュー: Critical / High なし。最後の小修正3点（実行中の復元確認の扱い、`ops-status.sh` の接続先固定、一覧に無い承認の表示）は再レビューなし。
+- Staging スモーク 8/8 合格。本番: health 200 / 誤ったパスワードのログイン・JWT なし・未認証は 401 / 公開 URL 302 / unit 3件 active・再起動 0 回 / エラーログ 0 / 監査連鎖 OK。
+- 新しい timer 3件（復元確認 Staging・本番、依存監査）を導入し、手動で1回ずつ成功。`scripts/ops-status.sh` は NG=0 WARN=0。定時実行は未確認。
+- バックアップ: `spatial_agent_studio_preview-20261205T200637Z.dump` / `spatial_agent_studio_prod-20261205T200717Z.dump`。
+- 未確認: WebGPU 経路、ダークテーマのグラフ、停止操作中の 409、保留時の再読込失敗（E2E なし）、Access ログイン後の本番画面の目視。
+- 切り戻し: checkout を `d11a2af` へ戻し unit を再起動（本番 UI は `dist/web.prev` と入れ替え）。timer は `systemctl --user disable --now`。
+- 上の残課題のうち、ホームのサンプル値（実データ化または「デモのみ」表示の対象はグラフ）、文書整合、`load-test.mjs` のレート上限は対応した。
+
+残る承認・判断事項: 本番監査CSVの定期書き出し、監視失敗の通知先、承認者個人を監査に残す設計、実 LLM キー、実データの扱い。
