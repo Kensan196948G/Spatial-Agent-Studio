@@ -154,3 +154,35 @@ test('V2.1 UI: AI出来形→人の承認→レポート→承認履歴→監査
   await page.locator('#tabs button[data-p="audit"]').click();
   await expect(page.locator('#audList .au').first()).toBeVisible({ timeout: 15_000 });
 });
+
+/** サーバの承認系 POST（run 登録・判断）を記録する。 */
+function trackApprovalPosts(page: Page) {
+  const posts: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (
+      req.method() === 'POST' &&
+      /\/api\/(sites\/[^/]+\/runs|approvals\/[^/]+\/decision)$/.test(path)
+    ) {
+      posts.push(path);
+    }
+  });
+  return posts;
+}
+
+test('回帰A: サーバ未対応タスク（土量計算）はサーバに登録せずデモのみと表示する', async ({
+  page,
+}) => {
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  const task = page.locator('.task[data-sc="earthwork"]');
+  await expect(task).toContainText('デモのみ（保存されません）');
+  await task.click();
+  await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
+  await expect(page.locator('#sasApDemo')).toBeVisible();
+  await page.locator('#apYes').click();
+  await expect(page.locator('#mReport')).toHaveClass(/show/, { timeout: 30_000 });
+  await expect(page.locator('#repBody')).toContainText('【デモのみ（保存されません）】土量計算');
+  expect(posts).toEqual([]);
+});

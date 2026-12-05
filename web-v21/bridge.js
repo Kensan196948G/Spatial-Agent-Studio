@@ -982,8 +982,50 @@
     return ok;
   }
 
-  async function realApprove() {
-    const task = A.AG.task === 'safety' ? 'safety' : 'asbuilt';
+  // サーバの /runs が受け付けるタスク。これ以外は画面内デモとして扱い、サーバに登録しない。
+  const SERVER_TASKS = ['asbuilt', 'safety'];
+  const DEMO_ONLY_LABEL = 'デモのみ（保存されません）';
+  const isDemoOnly = (task) => !SERVER_TASKS.includes(task);
+  let demoReportSeq = 0;
+
+  function setDemoNotice(on) {
+    let note = $('#sasApDemo');
+    if (!note) {
+      const body = $('#mApprove .mb');
+      if (!body) return;
+      note = document.createElement('div');
+      note.id = 'sasApDemo';
+      note.className = 'note';
+      note.textContent = `${DEMO_ONLY_LABEL}：この業務はサーバ未対応です。承認・却下しても承認履歴・レポート・監査ログには残りません。`;
+      body.prepend(note);
+    }
+    note.hidden = !on;
+  }
+
+  async function demoApprove(spec) {
+    if (!state.user || !state.user.canApprove) {
+      A.toast(`${DEMO_ONLY_LABEL}：承認権限がないため確定操作はできません`, 'lock', '#ffb547', 4200);
+      return { ok: false };
+    }
+    showApprovalModal({
+      title: `【デモのみ】${spec.title}`,
+      summary: spec.desc,
+      risk: String(spec.risk || '').startsWith('高') ? 'high' : 'medium',
+      metrics: (spec.kv || []).map(([label, value]) => ({ label, value })),
+    });
+    setDemoNotice(true);
+    $$('#apYes, #apNo').forEach((button) => {
+      button.disabled = false;
+    });
+    const ok = await waitApproval();
+    hideApprovalModal();
+    if (!A.AG.abort) A.toast(`${DEMO_ONLY_LABEL}：サーバには何も記録していません`, 'info', '#ffb547', 4200);
+    return { ok, by: `${state.user.name || ''}（${DEMO_ONLY_LABEL}）`, at: new Date().toISOString() };
+  }
+
+  async function realApprove(spec) {
+    const task = A.AG.task;
+    if (isDemoOnly(task)) return demoApprove(spec);
     const site = siteById(state.selectedSiteId);
     if (!site) {
       A.toast('現場が選択されていません', 'alert', '#ffb547');
@@ -1002,6 +1044,7 @@
         return { ok: false };
       }
       showApprovalModal(ap);
+      setDemoNotice(false);
       const ok = await waitApproval();
       hideApprovalModal();
       const decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
@@ -1044,7 +1087,19 @@
     }
   }
 
-  async function realAddReport() {
+  async function realAddReport(report) {
+    if (report && isDemoOnly(report.type)) {
+      // 画面内にだけ表示する。次の再読込（applyReports）でサーバの記録に置き換わる。
+      const demo = {
+        ...report,
+        id: `DEMO-${++demoReportSeq}`,
+        title: `【${DEMO_ONLY_LABEL}】${report.title}`,
+        at: new Date().toISOString(),
+        model: 'demo',
+      };
+      A.REP.push(demo);
+      return demo;
+    }
     const reports = await api('/reports');
     state.reports = reports.reports || [];
     applyReports(state.reports);
@@ -1052,6 +1107,17 @@
   }
 
   /* ---------------- refresh / boot ---------------- */
+
+  function markDemoOnlyTasks() {
+    $$('.task').forEach((el) => {
+      if (!isDemoOnly(el.dataset.sc) || el.querySelector('.sas-demo-only')) return;
+      const note = document.createElement('small');
+      note.className = 'sas-demo-only';
+      note.style.color = 'var(--am)';
+      note.textContent = DEMO_ONLY_LABEL;
+      el.appendChild(note);
+    });
+  }
 
   async function loadData() {
     const [boot, approvals, reports, audit] = await Promise.all([
@@ -1158,7 +1224,9 @@
       approve: realApprove,
       decide: realDecide,
       addReport: realAddReport,
+      demoOnly: isDemoOnly,
     };
+    markDemoOnlyTasks();
     window.SAS.on('ready', () => setTimeout(afterBoot, 120));
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
