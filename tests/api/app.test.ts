@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { Client } from 'pg';
 import { buildApp } from '../../src/api/app';
 import { loadConfig } from '../../src/api/config';
+import { appendAudit, verifyAuditChain } from '../../src/api/audit';
 
 const TEST_DB =
   process.env.TEST_DATABASE_URL ??
@@ -532,5 +533,70 @@ describe('Spatial Agent Studio API', () => {
     } finally {
       await client.end();
     }
+  });
+
+  it('does not fork the audit chain while another transaction is still open', async () => {
+    const first = new Client({ connectionString: TEST_DB });
+    const second = new Client({ connectionString: TEST_DB });
+    await first.connect();
+    await second.connect();
+    try {
+      await first.query('BEGIN');
+      await appendAudit(first, 'SYSTEM', 'TEST_CHAIN', 'first, not yet committed');
+
+      await second.query('BEGIN');
+      const concurrent = appendAudit(second, 'SYSTEM', 'TEST_CHAIN', 'second').then(() =>
+        second.query('COMMIT'),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await first.query('COMMIT');
+      await concurrent;
+
+      expect((await verifyAuditChain(first)).ok).toBe(true);
+    } finally {
+      await first.end();
+      await second.end();
+    }
+  });
+
+  it('refuses TRUNCATE on the audit log', async () => {
+    const client = new Client({ connectionString: TEST_DB });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await expect(client.query('TRUNCATE audit_events')).rejects.toThrow(/append-only/);
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+  });
+
+  it('rejects a NUL character in a decision note without stalling the audit log', async () => {
+    const cookie = await login('manager@example.com', 'SasManager!2026');
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/approvals/00000000-0000-4000-8000-000000000000/decision',
+      headers: auth(cookie),
+      payload: { decision: 'approve', note: 'a\u0000b' },
+    });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('reports malformed requests as 4xx rather than 500', async () => {
+    const broken = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: '{not json',
+    });
+    expect(broken.statusCode).toBe(400);
+
+    const huge = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ email: 'a'.repeat(1024 * 1024 + 1) }),
+    });
+    expect(huge.statusCode).toBe(413);
   });
 });
