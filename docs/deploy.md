@@ -142,9 +142,16 @@ Staging の初回設定（1回だけ）：
 git clone https://github.com/Kensan196948G/Spatial-Agent-Studio.git ~/.local/share/spatial-agent-studio/staging-app
 ```
 
-clone 後に依存を導入し、`deploy/systemd/` の Staging 用 unit（`WorkingDirectory` と `ExecStart`）を
-`~/.config/systemd/user/` へ反映して `systemctl --user daemon-reload` と再起動を行います。
-定期実行は `spatial-agent-studio-{health,backup,audit-export}.timer`（Staging 用）です。
+clone 後に `env -u NODE_ENV pnpm install --frozen-lockfile --prod=false` を実行し、次の unit を
+`~/.config/systemd/user/` へ反映して `systemctl --user daemon-reload` します（`-prod` と cloudflared は変更しません）。
+
+- `spatial-agent-studio.service`：`WorkingDirectory` と `ExecStart` を専用 clone へ向ける
+- `spatial-agent-studio-{health,backup,audit-export}.{service,timer}`：コピーして `systemctl --user enable --now <timer>`
+
+反映後は間を空けずに `release.sh staging <SHA>` を実行します。移行時の初回は、新しい `release.sh` を含む
+worktree から実行してください（旧版は `staging` でもメイン checkout を進めます）。
+`<commit>` には SHA を指定します（専用 clone のローカル `main` は更新されません）。
+定期実行は上記の3つ（Staging 用）です。
 監査ログの書き出しは `~/.local/share/spatial-agent-studio/audit-exports/`（所有者のみ、365世代）。
 本番の監査ログの定期書き出しは、保存方針の承認が必要なため未設定です。
 
@@ -169,7 +176,7 @@ scripts/release.sh prod <commit>
 切り戻しコマンドを表示します。
 
 - 本番の切り戻し先は `~/.local/state/spatial-agent-studio/release/prod.sha` です。無い初回は
-  `PREVIOUS=<稼働中の main の commit>` を指定します。Staging の切り戻し先は専用 checkout の直前の HEAD です。
+  `PREVIOUS=<稼働中の main の commit>` を指定します。Staging の切り戻し先は最後に成功した commit（`staging.sha`）です。
 - 本番は、同じ commit の Staging 実行が成功している場合だけ進みます。
 - Staging の実行は本番の checkout を変更しません。
 - migration は追加のみのため、コードの切り戻し時も残して問題ありません。

@@ -76,7 +76,8 @@ curl -s http://127.0.0.1:7460/api/health
 ```
 
 Staging は別の checkout（`~/.local/share/spatial-agent-studio/staging-app`）を実行します。戻す場合は
-そこで `git checkout --detach <commit>` を行い、依存を導入して `spatial-agent-studio.service` を再起動します。
+そこで `git checkout --detach <commit>` と `env -u NODE_ENV pnpm install --frozen-lockfile --prod=false` を行い、
+`spatial-agent-studio.service` を再起動します。
 
 **DB**：直近バックアップから復元（破壊的操作のため**人の判断**）。
 

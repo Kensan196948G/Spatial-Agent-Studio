@@ -13,6 +13,7 @@ OUT_DIR="${AUDIT_OUT_DIR:-$HOME/.local/share/spatial-agent-studio/audit-exports}
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 FILE="$OUT_DIR/audit-${DB}-${STAMP}.csv"
 mkdir -p "$OUT_DIR"
+chmod 700 "$OUT_DIR"
 
 psql -v ON_ERROR_STOP=1 -d "$DB" -c "\copy (
   SELECT seq, created_at, actor, type, detail, prev_hash, hash

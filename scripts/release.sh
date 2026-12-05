@@ -39,8 +39,12 @@ unset NODE_ENV SAS_API_BASE VITE_API_BASE_URL SAS_BUILD_OUT DATABASE_URL \
 if [ "$STAGE" = "staging" ]; then
   [ "$(realpath "$STAGING_DIR")" != "$(realpath "$RELEASE_DIR")" ] || die "STAGING_DIR と RELEASE_DIR は分けてください"
   # unit がこの checkout を実行していなければ、更新しても反映されない。
-  [ "$(systemctl --user show -p WorkingDirectory --value "$UNIT")" = "$STAGING_DIR" ] \
+  UNIT_DIR="$(systemctl --user show -p WorkingDirectory --value "$UNIT")" || die "systemd に接続できません"
+  [ "$(realpath -m "$UNIT_DIR")" = "$(realpath "$STAGING_DIR")" ] \
     || die "$UNIT の WorkingDirectory が $STAGING_DIR ではありません"
+  UNIT_EXEC="$(systemctl --user show -p ExecStart --value "$UNIT")"
+  [[ "$UNIT_EXEC" == *"path=${STAGING_DIR%/}/node_modules/.bin/tsx "* ]] \
+    || die "$UNIT の ExecStart が $STAGING_DIR の tsx ではありません"
 fi
 cd "$APP_DIR"
 git fetch --quiet origin
@@ -53,8 +57,9 @@ if [ "$STAGE" = "prod" ]; then
   git merge-base --is-ancestor HEAD "$SHA" || die "fast-forward できません（現在 $(git rev-parse HEAD)）"
   PREVIOUS="${PREVIOUS:-$(cat "$STATE_DIR/prod.sha" 2>/dev/null || true)}"
 else
-  # Staging は専用checkoutを detached HEAD で使う。切り戻し先は現在の HEAD。
-  PREVIOUS="${PREVIOUS:-$(git rev-parse HEAD)}"
+  # Staging は専用checkoutを detached HEAD で使う。切り戻し先は最後に成功した commit
+  # （失敗後の再実行で失敗した commit を指さないため）。記録が無ければ現在の HEAD。
+  PREVIOUS="${PREVIOUS:-$(cat "$STATE_DIR/staging.sha" 2>/dev/null || git rev-parse HEAD)}"
 fi
 [ -n "$PREVIOUS" ] || die "切り戻し先が不明です。PREVIOUS=<稼働中の main の commit> を指定してください"
 PREVIOUS="$(git rev-parse --verify --quiet "${PREVIOUS}^{commit}")" || die "PREVIOUS が不正です"

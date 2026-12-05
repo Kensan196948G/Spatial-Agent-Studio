@@ -4,6 +4,8 @@
 # 出力: ~/.local/share/spatial-agent-studio/backups/<db>-<UTC時刻>.dump + .sha256
 # 保持: 14世代（BACKUP_KEEP で変更可）。失敗時は非0で終了する。
 set -euo pipefail
+# dump には監査ログも含まれるため、所有者のみ読めるようにする。
+umask 077
 
 DB="${1:-spatial_agent_studio_preview}"
 KEEP="${BACKUP_KEEP:-14}"
@@ -21,6 +23,7 @@ else
 fi
 
 mkdir -p "$OUT_DIR"
+chmod 700 "$OUT_DIR"
 "$PG_DUMP" --format=custom --no-owner --no-privileges --file "$FILE" "$DB"
 sha256sum "$FILE" > "$FILE.sha256"
 
