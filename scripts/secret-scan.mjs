@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOT = process.cwd();
-const TARGETS = ['src', 'scripts', 'db', 'deploy', 'docs', 'tests', 'e2e'];
+const TARGETS = ['src', 'web-v21', 'scripts', 'db', 'deploy', 'docs', 'templates', 'tests', 'e2e'];
 const FILES = ['README.md', 'package.json', 'index.html', '.env.example'];
 const EXCLUDE_DIRS = new Set(['node_modules', 'dist', '.git', 'reference', 'playwright-report', 'test-results']);
 

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadAiConfig, type AiConfig } from './ai/provider';
 import type { AccessJwtConfig } from './access-jwt';
+import type { RateLimits } from './rate-limit';
 
 export type RoleKey = 'field' | 'agent' | 'hq' | 'it';
 
@@ -36,7 +37,45 @@ export type AppConfig = {
   requireAccessJwt: boolean;
   /** Access JWT の検証設定（未設定なら JWT 検証は行わない）。 */
   accessJwt?: AccessJwtConfig;
+  /** IPごとの1分あたりの上限（/api/*。auth は /api/auth/* の別枠）。 */
+  rateLimit: RateLimits;
 };
+
+/** 画面操作や E2E（同一IPから多数のログイン）で当たらない余裕を持たせた既定値。 */
+export const DEFAULT_RATE_LIMITS: RateLimits = { apiPerMinute: 1200, authPerMinute: 120 };
+
+function positiveInt(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+const BOOLEAN_ENV = [
+  'SAS_DEMO_LOGIN',
+  'SAS_REQUIRE_ORIGIN_AUTH',
+  'SAS_ACCESS_EMAIL_LOGIN',
+  'SAS_REQUIRE_ACCESS_JWT',
+];
+
+/**
+ * 起動時の整合チェック。誤記が黙って緩い側へ解釈されるのを防ぐ。
+ * エラー文には変数名だけを含め、値は出さない。
+ */
+export function validateConfig(
+  config: Pick<AppConfig, 'requireAccessJwt' | 'accessJwt'>,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const invalid = BOOLEAN_ENV.filter(
+    (name) => !['', 'true', 'false', undefined].includes(env[name]),
+  );
+  if (invalid.length > 0) {
+    throw new Error(`${invalid.join(', ')} must be "true" or "false" (or unset)`);
+  }
+  if (config.requireAccessJwt && !(config.accessJwt?.teamDomain && config.accessJwt.aud)) {
+    throw new Error(
+      'SAS_REQUIRE_ACCESS_JWT=true requires SAS_ACCESS_TEAM_DOMAIN and SAS_ACCESS_AUD',
+    );
+  }
+}
 
 /**
  * `SAS_ACCESS_ROLES` は `{"user@example.com":["agent","hq","it"]}` 形式のJSON。
@@ -173,7 +212,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   if (!databaseUrl) {
     throw new Error('DATABASE_URL is required in production (see .env.example)');
   }
-  return {
+  const config: AppConfig = {
     port: overrides.port ?? Number(process.env.PORT ?? 7440),
     databaseUrl,
     appOrigin: overrides.appOrigin ?? process.env.APP_ORIGIN ?? 'http://127.0.0.1:5174',
@@ -209,5 +248,17 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
             aud: process.env.SAS_ACCESS_AUD,
           }
         : undefined),
+    rateLimit: overrides.rateLimit ?? {
+      apiPerMinute: positiveInt(
+        process.env.SAS_RATE_LIMIT_API_PER_MINUTE,
+        DEFAULT_RATE_LIMITS.apiPerMinute,
+      ),
+      authPerMinute: positiveInt(
+        process.env.SAS_RATE_LIMIT_AUTH_PER_MINUTE,
+        DEFAULT_RATE_LIMITS.authPerMinute,
+      ),
+    },
   };
+  validateConfig(config);
+  return config;
 }

@@ -14,7 +14,11 @@
  *
  * Usage:
  *   pnpm ci:local            # current HEAD
- *   pnpm ci:local <sha>      # specific commit (must be checked out for E2E)
+ *   pnpm ci:local <sha>      # same, asserting that <sha> is the checked-out HEAD
+ *
+ * A status is posted only for what was actually tested: <sha> must equal HEAD and
+ * the working tree must be clean before and after the run. Use CI_LOCAL_SKIP_STATUS=1
+ * to run against uncommitted changes without posting.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -36,9 +40,30 @@ function resolveRepo() {
 }
 
 const repo = process.env.GITHUB_REPOSITORY ?? resolveRepo();
-const sha = (process.argv[2] ?? git(['rev-parse', 'HEAD'])).toLowerCase();
-if (!/^[0-9a-f]{7,40}$/.test(sha)) {
-  throw new Error(`Invalid commit SHA: ${sha}`);
+const postStatus = process.env.CI_LOCAL_SKIP_STATUS !== '1';
+const requested = (process.argv[2] ?? 'HEAD').toLowerCase();
+if (requested !== 'head' && !/^[0-9a-f]{7,40}$/.test(requested)) {
+  throw new Error(`Invalid commit SHA: ${requested}`);
+}
+const sha = git(['rev-parse', 'HEAD']);
+if (requested !== 'head' && !sha.startsWith(requested)) {
+  throw new Error(`Commit ${requested} is not the checked-out HEAD (${sha})`);
+}
+
+/** Why the checkout no longer matches `sha`, or null when it still does. */
+function checkoutDrift() {
+  const head = git(['rev-parse', 'HEAD']);
+  if (head !== sha) return `HEAD moved to ${head}`;
+  const dirty = git(['status', '--porcelain', '--untracked-files=normal']);
+  return dirty ? `working tree is not clean:\n${dirty}` : null;
+}
+
+if (postStatus) {
+  const drift = checkoutDrift();
+  if (drift) {
+    console.error(`[ci-local] refusing to run: ${drift}`);
+    process.exit(1);
+  }
 }
 
 const steps = [
@@ -47,7 +72,7 @@ const steps = [
   { name: 'lint', script: 'lint', timeout: 120_000 },
   { name: 'unit', script: 'test:unit', timeout: 120_000 },
   { name: 'api-integration', script: 'test:api', timeout: 180_000 },
-  { name: 'e2e', script: 'test:e2e', timeout: 300_000 },
+  { name: 'e2e', script: 'test:e2e', timeout: 900_000 },
   { name: 'secret-scan', script: 'secret-scan', timeout: 120_000 },
   // Merge gate: no unresolved high / critical advisories (dev dependencies included).
   { name: 'dependency-audit', script: 'audit:high', timeout: 120_000 },
@@ -89,6 +114,12 @@ for (const step of steps) {
   }
 }
 
+const drift = postStatus ? checkoutDrift() : null;
+if (drift) {
+  console.error(`[ci-local] checkout changed during the run: ${drift}`);
+  failedStep ??= 'checkout-drift';
+}
+
 const state = failedStep ? 'failure' : 'success';
 const description = failedStep
   ? `failed: ${failedStep}`.slice(0, 140)
@@ -112,7 +143,7 @@ const summaryPath = join(SUMMARY_DIR, `ci-local-${sha.slice(0, 7)}.json`);
 writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`);
 console.log(`\n[ci-local] summary=${summaryPath}`);
 
-if (process.env.CI_LOCAL_SKIP_STATUS === '1') {
+if (!postStatus) {
   console.log('[ci-local] status posting skipped (CI_LOCAL_SKIP_STATUS=1)');
 } else {
   const args = [

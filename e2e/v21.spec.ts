@@ -218,6 +218,7 @@ test('回帰B: 承認待ち中の停止は却下せず保留（pending）にす�
   await expect(page.locator('#mApprove')).not.toHaveClass(/show/);
   await expect(page.locator('#toasts')).toContainText('保留（承認待ちのまま）');
   await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(page.locator('#p-think')).toContainText('承認依頼は承認待ちのままです');
   expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
   await expect.poll(() => pendingCount(page)).toBe(before + 1);
 });
@@ -257,6 +258,83 @@ test('回帰B: 判断の送信中の停止は、確定した結果を停止扱�
   await expect(page.locator('#toasts')).toContainText('結果を反映します');
   await expect(page.locator('#agState')).toContainText('待機中', { timeout: 60_000 });
   await expect(page.locator('#p-think')).not.toContainText('停止しました');
+});
+
+test('承認の保留ボタンは判断を送らず承認待ちに残し、Esc・背景クリックも却下にしない', async ({
+  page,
+}) => {
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  const before = await pendingCount(page);
+  await runAsbuiltUntilApproval(page);
+  const modal = page.locator('#mApprove');
+  await page.keyboard.press('Escape');
+  await modal.click({ position: { x: 5, y: 5 } });
+  await expect(modal).toHaveClass(/show/);
+
+  await page.locator('#apHold').click();
+  await expect(modal).not.toHaveClass(/show/);
+  await expect(page.locator('#toasts')).toContainText('保留・未確定：盛土 出来形管理');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  const thought = page.locator('#p-think');
+  await expect(thought).toContainText('保留にしたため、帳票は確定していません');
+  await expect(thought).toContainText('承認待ちのままです');
+  await expect(thought).not.toContainText('停止しました');
+  await expect(thought).not.toContainText('却下されたため');
+  await expect(page.locator('.task[data-sc="asbuilt"]')).not.toHaveClass(/done/);
+  expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
+  await expect.poll(() => pendingCount(page)).toBe(before + 1);
+});
+
+test('デモのみの業務の保留はサーバへ送らず、承認待ちに残ると表示しない', async ({ page }) => {
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  await page.locator('.task[data-sc="earthwork"]').click();
+  await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
+  await page.locator('#apHold').click();
+  const thought = page.locator('#p-think');
+  await expect(thought).toContainText('保留にしたため、計算結果は確定していません');
+  await expect(thought).toContainText('承認待ち・監査ログには残りません');
+  await expect(thought).not.toContainText('承認待ちのままです');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  expect(posts).toEqual([]);
+});
+
+test('却下は保留・権限なしと区別して表示する', async ({ page }) => {
+  await login(page);
+  await runAsbuiltUntilApproval(page);
+  await page.locator('#apNo').click();
+  await expect(page.locator('#toasts')).toContainText('却下・未確定：盛土 出来形管理');
+  const thought = page.locator('#p-think');
+  await expect(thought).toContainText('却下されたため、帳票は確定していません');
+  await expect(thought).not.toContainText('保留にしたため');
+  await expect(thought).not.toContainText('承認権限がないため');
+});
+
+test('承認権限がない場合は承認待ちへの登録と表示し、却下と区別する', async ({ page }) => {
+  await page.route('**/cdn-cgi/access/get-identity', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'staff@example.com' }),
+    }),
+  );
+  const posts = trackApprovalPosts(page);
+  await login(page);
+  const before = await pendingCount(page);
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  await page.locator('.task[data-sc="asbuilt"]').click();
+  await expect(page.locator('#toasts')).toContainText('承認待ち・未確定：盛土 出来形管理', {
+    timeout: 150_000,
+  });
+  const thought = page.locator('#p-think');
+  await expect(thought).toContainText('承認権限がないため、帳票は確定していません');
+  await expect(thought).toContainText('承認待ちに登録しました');
+  await expect(thought).not.toContainText('却下されたため');
+  await expect(page.locator('#mApprove')).not.toHaveClass(/show/);
+  expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
+  await expect.poll(() => pendingCount(page)).toBe(before + 1);
 });
 
 async function asManagerIdentity(page: Page) {

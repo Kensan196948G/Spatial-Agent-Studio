@@ -1,0 +1,35 @@
+# リリース記録 2026-12-06（承認権限の限定）
+
+## 対象
+
+| 項目 | 値 |
+| :-- | :-- |
+| PR | #58（認可の変更。ユーザー承認 Y: 2026-12-06） |
+| 検証した head | `fe3d1867df7ea8be7b648e7385ed09d3a575f7c2`（`ci/local-verify` success、全8工程） |
+| リリース commit | `7cd9fe9a45a973fa455622bb840230aa71d5ce20` |
+| 直前の版 | `2754b1f5555b78c894f2fa795fb13f6ea2e78123` |
+| migration | なし |
+
+## 変更
+
+Access ログインで承認権限（manager アカウント）が付くのは、現場代理人（`agent`）ロールを持つ利用者だけになった。
+`hq` / `it` のみの割当は担当者扱いとなり、承認・却下は 403 になる。反映時点の本番の割当に該当者はいない。
+
+## 検証
+
+- Staging: `scripts/release.sh staging` 成功、監査ハッシュ連鎖 OK、スモーク 8/8 合格。
+- 本番: `scripts/release.sh prod` 成功、配信 UI の commit は `7cd9fe9`。
+- 本番スモーク: health 200 / デモログイン 401 `DEMO_LOGIN_DISABLED` / Access JWT なし 401 / 未認証 401 / 公開 URL 302（Access）/ unit active・再起動 0 回 / 直近ログにエラーなし。
+- 未確認: Access ログイン後の本番画面の目視操作。
+
+## バックアップ
+
+`~/.local/share/spatial-agent-studio/backups/` の次の2件。
+
+- `spatial_agent_studio_preview-20261205T181931Z.dump`
+- `spatial_agent_studio_prod-20261205T182014Z.dump`
+
+## 切り戻し
+
+DB 変更はないため、コードを直前の版へ戻して両 API を再起動し、UI は `dist/web.prev` を戻す。
+手順は [incident-runbook.md](incident-runbook.md) を参照。
