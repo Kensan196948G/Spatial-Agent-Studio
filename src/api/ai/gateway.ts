@@ -20,10 +20,7 @@ export const narrationSchema = z.object({
 export type Narration = z.infer<typeof narrationSchema>;
 
 export type AiErrorCode =
-  | 'AI_BUDGET_EXCEEDED'
-  | 'AI_RATE_LIMITED'
-  | 'AI_OUTPUT_INVALID'
-  | 'AI_UPSTREAM_FAILED';
+  'AI_BUDGET_EXCEEDED' | 'AI_RATE_LIMITED' | 'AI_OUTPUT_INVALID' | 'AI_UPSTREAM_FAILED';
 
 export class AiPolicyError extends Error {
   readonly code: AiErrorCode;
@@ -86,7 +83,14 @@ export class AiGateway {
     }
   }
 
-  usage(): { callsToday: number; tokensToday: number; budget: number; provider: string; model: string; live: boolean } {
+  usage(): {
+    callsToday: number;
+    tokensToday: number;
+    budget: number;
+    provider: string;
+    model: string;
+    live: boolean;
+  } {
     this.rollover();
     return {
       callsToday: this.totalCalls,
@@ -178,7 +182,10 @@ export function parseNarration(text: string): Narration {
   }
   const result = narrationSchema.safeParse(json);
   if (!result.success) {
-    throw new AiPolicyError('AI_OUTPUT_INVALID', 'AIの出力が契約（headline/notes）に適合しません。');
+    throw new AiPolicyError(
+      'AI_OUTPUT_INVALID',
+      'AIの出力が契約（headline/notes）に適合しません。',
+    );
   }
   return result.data;
 }

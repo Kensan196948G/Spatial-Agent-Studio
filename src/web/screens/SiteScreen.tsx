@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type {
   Approval,
@@ -264,7 +258,9 @@ export function SiteScreen(): ReactNode {
       await refreshSide();
     } catch (err) {
       const message =
-        err instanceof ApiError ? err.message : 'AIタスクの実行に失敗しました。通信環境を確認してください。';
+        err instanceof ApiError
+          ? err.message
+          : 'AIタスクの実行に失敗しました。通信環境を確認してください。';
       toast.push(message, 'error');
       setRunning(false);
     }
@@ -307,8 +303,17 @@ export function SiteScreen(): ReactNode {
           </nav>
           <div className="site-title-row">
             <h1>{site.name}</h1>
-            <Badge tone={site.status === 'active' ? 'ok' : site.status === 'attention' ? 'warn' : 'muted'} dot>
-              {site.status === 'active' ? '稼働中' : site.status === 'attention' ? '要注意' : '休止中'}
+            <Badge
+              tone={
+                site.status === 'active' ? 'ok' : site.status === 'attention' ? 'warn' : 'muted'
+              }
+              dot
+            >
+              {site.status === 'active'
+                ? '稼働中'
+                : site.status === 'attention'
+                  ? '要注意'
+                  : '休止中'}
             </Badge>
             <Badge tone="info">{site.code}</Badge>
             <Badge tone="accent">3DGS サンプル</Badge>
@@ -396,11 +401,14 @@ export function SiteScreen(): ReactNode {
                 AI: DEMO
               </span>
               <span className="hud-pill">
-                <Icon name="layers" size={13} /> 3DGS {site.splatCount.toLocaleString('ja-JP')} splats
+                <Icon name="layers" size={13} /> 3DGS {site.splatCount.toLocaleString('ja-JP')}{' '}
+                splats
               </span>
             </div>
             <div className="viewer-hud viewer-hud-bottom">
-              <span className="hud-note">ドラッグで回転 / ホイールでズーム / Shift+ドラッグで移動</span>
+              <span className="hud-note">
+                ドラッグで回転 / ホイールでズーム / Shift+ドラッグで移動
+              </span>
               {frozen !== null && (
                 <button type="button" className="hud-button" onClick={unfreeze}>
                   <Icon name="refresh" size={13} />
@@ -591,7 +599,8 @@ export function SiteScreen(): ReactNode {
               {running && (
                 <p className="run-progress">
                   <span className="spinner spinner-sm" aria-hidden="true" />
-                  ステップ {Math.min(completedSteps, latestRun.steps.length)} / {latestRun.steps.length} を実行中…
+                  ステップ {Math.min(completedSteps, latestRun.steps.length)} /{' '}
+                  {latestRun.steps.length} を実行中…
                 </p>
               )}
             </div>

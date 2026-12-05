@@ -87,7 +87,9 @@ function PendingItem({ approval }: { approval: Approval }): ReactNode {
   return (
     <Link to="/approvals" className="pending-item">
       <div className="pending-item-top">
-        <Badge tone={approval.risk === 'high' ? 'ng' : approval.risk === 'medium' ? 'warn' : 'info'}>
+        <Badge
+          tone={approval.risk === 'high' ? 'ng' : approval.risk === 'medium' ? 'warn' : 'info'}
+        >
           {approval.risk === 'high' ? '影響大' : approval.risk === 'medium' ? '影響中' : '影響小'}
         </Badge>
         <span className="pending-time">{relativeTime(approval.createdAt)}</span>
@@ -184,7 +186,13 @@ export function DashboardScreen(): ReactNode {
       </div>
 
       <div className="kpi-grid">
-        <KpiCard icon="cube" label="稼働現場" value={k.activeSites} unit="現場" hint="全現場のうち稼働中" />
+        <KpiCard
+          icon="cube"
+          label="稼働現場"
+          value={k.activeSites}
+          unit="現場"
+          hint="全現場のうち稼働中"
+        />
         <KpiCard
           icon="shield"
           label="承認待ち"

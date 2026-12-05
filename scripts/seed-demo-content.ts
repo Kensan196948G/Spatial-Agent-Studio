@@ -35,7 +35,11 @@ async function main(): Promise<void> {
 
     // 1) 承認待ち（盛土 出来形）
     const siteA = sites.rows[0]!;
-    const builtA = buildRun('asbuilt', { id: siteA.id, name: siteA.name, model: siteA.model as never });
+    const builtA = buildRun('asbuilt', {
+      id: siteA.id,
+      name: siteA.name,
+      model: siteA.model as never,
+    });
     const runA = await client.query<{ id: string }>(
       `INSERT INTO runs (site_id, task, status, requested_by, result, steps)
        VALUES ($1,'asbuilt','completed',$2,$3,$4) RETURNING id`,
@@ -60,7 +64,11 @@ async function main(): Promise<void> {
 
     // 2) 承認済み＋レポート（重機 安全離隔）
     const siteB = sites.rows[1]!;
-    const builtB = buildRun('safety', { id: siteB.id, name: siteB.name, model: siteB.model as never });
+    const builtB = buildRun('safety', {
+      id: siteB.id,
+      name: siteB.name,
+      model: siteB.model as never,
+    });
     const runB = await client.query<{ id: string }>(
       `INSERT INTO runs (site_id, task, status, requested_by, result, steps)
        VALUES ($1,'safety','completed',$2,$3,$4) RETURNING id`,

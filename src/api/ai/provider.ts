@@ -94,8 +94,13 @@ export class DemoAiProvider implements AiProvider {
       .filter((line) => line.length > 0);
     const verdictLine = lines.find((line) => line.startsWith('判定')) ?? '';
     const metrics = lines.filter((line) => line.startsWith('- ')).map((line) => line.slice(2));
-    const headline = (verdictLine || metrics[0] || lines[0] || '入力の事実に基づく要約').slice(0, 120);
-    const notes = (metrics.length ? metrics : lines.slice(0, 3)).slice(0, 4).map((line) => line.slice(0, 200));
+    const headline = (verdictLine || metrics[0] || lines[0] || '入力の事実に基づく要約').slice(
+      0,
+      120,
+    );
+    const notes = (metrics.length ? metrics : lines.slice(0, 3))
+      .slice(0, 4)
+      .map((line) => line.slice(0, 200));
     const text = JSON.stringify({
       headline,
       notes: notes.length ? notes : ['数値と判定は計算エンジンの結果をそのまま使用しています。'],
@@ -146,13 +151,11 @@ export class OpenAiCompatibleProvider implements AiProvider {
         }),
         signal: controller.signal,
       });
-      const body = (await res.json().catch(() => null)) as
-        | {
-            choices?: Array<{ message?: { content?: string } }>;
-            usage?: { prompt_tokens?: number; completion_tokens?: number };
-            error?: { message?: string };
-          }
-        | null;
+      const body = (await res.json().catch(() => null)) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
+      } | null;
       if (!res.ok) {
         throw new AiUpstreamError(
           `AI upstream ${res.status}: ${(body?.error?.message ?? '').slice(0, 120)}`,

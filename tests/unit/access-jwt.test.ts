@@ -39,9 +39,11 @@ describe('Access JWT verification', () => {
   it('rejects a tampered payload', async () => {
     const [header, , signature] = token(base).split('.');
     const forged = b64({ ...base, email: 'attacker@example.org' });
-    await expect(verifyAccessJwt(`${header}.${forged}.${signature}`, config)).rejects.toMatchObject({
-      code: 'ACCESS_JWT_SIGNATURE',
-    });
+    await expect(verifyAccessJwt(`${header}.${forged}.${signature}`, config)).rejects.toMatchObject(
+      {
+        code: 'ACCESS_JWT_SIGNATURE',
+      },
+    );
   });
 
   it('rejects an expired token', async () => {
@@ -52,9 +54,11 @@ describe('Access JWT verification', () => {
   });
 
   it('rejects a wrong audience or issuer', async () => {
-    await expect(verifyAccessJwt(token({ ...base, aud: ['other'] }), config)).rejects.toMatchObject({
-      code: 'ACCESS_JWT_AUDIENCE',
-    });
+    await expect(verifyAccessJwt(token({ ...base, aud: ['other'] }), config)).rejects.toMatchObject(
+      {
+        code: 'ACCESS_JWT_AUDIENCE',
+      },
+    );
     await expect(
       verifyAccessJwt(token({ ...base, iss: 'https://evil.example.com' }), config),
     ).rejects.toMatchObject({ code: 'ACCESS_JWT_ISSUER' });

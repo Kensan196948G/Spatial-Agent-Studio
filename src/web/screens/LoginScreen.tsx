@@ -56,7 +56,9 @@ export function LoginScreen(): ReactNode {
       navigate('/', { replace: true });
     } catch (err) {
       const message =
-        err instanceof ApiError ? err.message : 'ログインに失敗しました。通信環境を確認してください。';
+        err instanceof ApiError
+          ? err.message
+          : 'ログインに失敗しました。通信環境を確認してください。';
       setError(message);
     } finally {
       setBusy(false);
@@ -83,7 +85,12 @@ export function LoginScreen(): ReactNode {
             </defs>
             <rect width="64" height="64" rx="14" fill="#0b132e" />
             <circle cx="32" cy="32" r="17" fill="none" stroke="url(#loginGrad)" strokeWidth="3" />
-            <path d="M32 15l12 9v16l-12 9-12-9V24z" fill="none" stroke="url(#loginGrad)" strokeWidth="2.4" />
+            <path
+              d="M32 15l12 9v16l-12 9-12-9V24z"
+              fill="none"
+              stroke="url(#loginGrad)"
+              strokeWidth="2.4"
+            />
             <circle cx="32" cy="32" r="4" fill="#38e1ff" />
           </svg>
           <div>

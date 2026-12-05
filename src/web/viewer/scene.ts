@@ -197,7 +197,17 @@ function tube(
       for (let q = 0; q < 5; q += 1) {
         const an = (q / 5) * Math.PI * 2;
         const n = rr(-0.03, 0.03);
-        add(x, y + Math.cos(an) * rad, z + Math.sin(an) * rad, col[0] + n, col[1] + n, col[2] + n, size, 1, gp);
+        add(
+          x,
+          y + Math.cos(an) * rad,
+          z + Math.sin(an) * rad,
+          col[0] + n,
+          col[1] + n,
+          col[2] + n,
+          size,
+          1,
+          gp,
+        );
       }
     }
   }
@@ -294,9 +304,33 @@ function buildScene(): void {
   // cracks
   beginG(G.CRACK);
   const cdef = [
-    { id: 'C-1', pl: [[18.35, -6.0], [18.9, -5.5], [19.3, -5.7], [19.9, -5.0], [20.5, -4.6]] },
-    { id: 'C-2', pl: [[18.4, 3.9], [18.9, 4.2], [19.4, 4.0], [19.8, 4.4]] },
-    { id: 'C-3', pl: [[18.7, 12.8], [19.0, 13.2], [19.3, 13.3]] },
+    {
+      id: 'C-1',
+      pl: [
+        [18.35, -6.0],
+        [18.9, -5.5],
+        [19.3, -5.7],
+        [19.9, -5.0],
+        [20.5, -4.6],
+      ],
+    },
+    {
+      id: 'C-2',
+      pl: [
+        [18.4, 3.9],
+        [18.9, 4.2],
+        [19.4, 4.0],
+        [19.8, 4.4],
+      ],
+    },
+    {
+      id: 'C-3',
+      pl: [
+        [18.7, 12.8],
+        [19.0, 13.2],
+        [19.3, 13.3],
+      ],
+    },
   ] as const;
   for (const c of cdef) {
     const pts = c.pl.map(([x, z]) => ({ x: x - 0.03, y: -(x - 18) * 0.85 + 0.07, z }));
@@ -327,7 +361,18 @@ function buildScene(): void {
   for (let x = 21.3; x <= 34.2; x += 1.15) {
     for (let z = -34; z <= 34; z += 1.15) {
       const n = rr(-0.04, 0.04);
-      add(x + rr(-0.3, 0.3), -1.95, z + rr(-0.3, 0.3), 0.15 + n, 0.37 + n, 0.62 + n, 0.95, 0.84, G.WATER, rr(0, 6.28));
+      add(
+        x + rr(-0.3, 0.3),
+        -1.95,
+        z + rr(-0.3, 0.3),
+        0.15 + n,
+        0.37 + n,
+        0.62 + n,
+        0.95,
+        0.84,
+        G.WATER,
+        rr(0, 6.28),
+      );
     }
   }
   endG(G.WATER);
@@ -346,24 +391,57 @@ function buildScene(): void {
   box(0.75, 2.65, 0.75, 1.1, 1.2, 1.0, 0.22, Y, 0.2, G.EXC_U, 0.04, (nx, _ny, nz, p) =>
     (nx === 1 && p.y > -0.1) || (nz === 1 && p.y > 0) ? [0.16, 0.26, 0.38] : null,
   );
-  tube([[1.0, 2.1, -0.35], [4.0, 4.7, -0.35], [6.3, 1.5, -0.35]], 0.2, 0.17, Y, 0.2, G.EXC_U);
+  tube(
+    [
+      [1.0, 2.1, -0.35],
+      [4.0, 4.7, -0.35],
+      [6.3, 1.5, -0.35],
+    ],
+    0.2,
+    0.17,
+    Y,
+    0.2,
+    G.EXC_U,
+  );
   box(6.4, 0.9, -0.35, 0.9, 0.8, 1.0, 0.2, [0.25, 0.25, 0.27], 0.2, G.EXC_U);
   endG(G.EXC_U);
 
   // dump truck
   beginG(G.TRUCK);
   box(0, 0.75, 0, 5.4, 0.35, 2.0, 0.3, [0.2, 0.2, 0.22], 0.22, G.TRUCK);
-  box(2.1, 1.7, 0, 1.3, 1.5, 2.0, 0.25, [0.88, 0.9, 0.93], 0.21, G.TRUCK, 0.04, (nx, _ny, _nz, p) =>
-    nx === 1 && p.y > 0 ? [0.15, 0.25, 0.38] : null,
+  box(
+    2.1,
+    1.7,
+    0,
+    1.3,
+    1.5,
+    2.0,
+    0.25,
+    [0.88, 0.9, 0.93],
+    0.21,
+    G.TRUCK,
+    0.04,
+    (nx, _ny, _nz, p) => (nx === 1 && p.y > 0 ? [0.15, 0.25, 0.38] : null),
   );
   box(-0.85, 1.55, 0, 3.5, 1.1, 2.1, 0.28, [0.9, 0.45, 0.15], 0.22, G.TRUCK);
   for (let k = 0; k < 70; k += 1) {
     const u = rr(-1.6, 1.6);
     const v = rr(-0.9, 0.9);
-    add(-0.85 + u, 2.15 + 0.35 * (1 - Math.abs(u) / 1.7) * (1 - Math.abs(v)), v, 0.5, 0.38, 0.25, 0.26, 1, G.TRUCK);
+    add(
+      -0.85 + u,
+      2.15 + 0.35 * (1 - Math.abs(u) / 1.7) * (1 - Math.abs(v)),
+      v,
+      0.5,
+      0.38,
+      0.25,
+      0.26,
+      1,
+      G.TRUCK,
+    );
   }
   for (const wx of [1.9, -0.4, -1.9]) {
-    for (const wz of [-1.0, 1.0]) box(wx, 0.45, wz, 0.8, 0.8, 0.35, 0.22, [0.08, 0.08, 0.09], 0.2, G.TRUCK);
+    for (const wz of [-1.0, 1.0])
+      box(wx, 0.45, wz, 0.8, 0.8, 0.35, 0.22, [0.08, 0.08, 0.09], 0.2, G.TRUCK);
   }
   endG(G.TRUCK);
 
@@ -377,10 +455,21 @@ function buildScene(): void {
       for (let q = 0; q < 7; q += 1) {
         const a = (q / 7) * Math.PI * 2;
         const st = Math.abs(y - 1.2) < 0.06;
-        add(Math.cos(a) * 0.2, y, Math.sin(a) * 0.22, st ? 0.95 : 1, st ? 0.95 : 0.55, st ? 0.6 : 0.1, 0.12, 1, g);
+        add(
+          Math.cos(a) * 0.2,
+          y,
+          Math.sin(a) * 0.22,
+          st ? 0.95 : 1,
+          st ? 0.95 : 0.55,
+          st ? 0.6 : 0.1,
+          0.12,
+          1,
+          g,
+        );
       }
     }
-    for (let q = 0; q < 6; q += 1) add(rr(-0.08, 0.08), 1.6 + rr(-0.05, 0.05), rr(-0.08, 0.08), 0.82, 0.66, 0.52, 0.11, 1, g);
+    for (let q = 0; q < 6; q += 1)
+      add(rr(-0.08, 0.08), 1.6 + rr(-0.05, 0.05), rr(-0.08, 0.08), 0.82, 0.66, 0.52, 0.11, 1, g);
     for (let q = 0; q < 9; q += 1) {
       const a = (q / 9) * Math.PI * 2;
       add(Math.cos(a) * 0.13, 1.76, Math.sin(a) * 0.13, 0.97, 0.97, 0.97, 0.12, 1, g);
@@ -391,8 +480,23 @@ function buildScene(): void {
   // trees
   beginG(G.TREE);
   const trees = [
-    [-44, -28], [-44, -14], [-44, 0], [-44, 15], [-43, 28], [-30, 31], [-14, 31], [2, 31], [12, 30],
-    [-30, -31], [-14, -31], [2, -31], [13, -30], [40, -24], [41, -8], [40, 9], [42, 24],
+    [-44, -28],
+    [-44, -14],
+    [-44, 0],
+    [-44, 15],
+    [-43, 28],
+    [-30, 31],
+    [-14, 31],
+    [2, 31],
+    [12, 30],
+    [-30, -31],
+    [-14, -31],
+    [2, -31],
+    [13, -30],
+    [40, -24],
+    [41, -8],
+    [40, 9],
+    [42, 24],
   ];
   for (const [tx, tz] of trees) {
     const ty = height(tx, tz, DEFAULT_MODEL);
@@ -420,8 +524,20 @@ function buildScene(): void {
 
   // site office
   const oy = height(-34, -21, DEFAULT_MODEL);
-  box(-34, oy + 1.35, -21, 6, 2.6, 2.6, 0.38, [0.9, 0.92, 0.95], 0.3, G.OFFICE, 0.04, (_nx, ny, nz, p) =>
-    ny === 1 ? [0.35, 0.4, 0.5] : nz === 1 && Math.abs(p.y) < 0.6 ? [0.25, 0.45, 0.7] : null,
+  box(
+    -34,
+    oy + 1.35,
+    -21,
+    6,
+    2.6,
+    2.6,
+    0.38,
+    [0.9, 0.92, 0.95],
+    0.3,
+    G.OFFICE,
+    0.04,
+    (_nx, ny, nz, p) =>
+      ny === 1 ? [0.35, 0.4, 0.5] : nz === 1 && Math.abs(p.y) < 0.6 ? [0.25, 0.45, 0.7] : null,
   );
 
   // design surface
@@ -476,7 +592,8 @@ function updateDynamic(model: SiteModel, t: number): void {
   sim.t = t;
   const wr = GR[G.WATER]!;
   for (let i = wr.s; i < wr.e; i += 1) {
-    W[i * 3 + 1] = -1.95 + 0.07 * Math.sin(t * 1.6 + P0[i * 3]! * 0.7 + P0[i * 3 + 2]! * 0.45 + AUX[i]! * 0.3);
+    W[i * 3 + 1] =
+      -1.95 + 0.07 * Math.sin(t * 1.6 + P0[i * 3]! * 0.7 + P0[i * 3 + 2]! * 0.45 + AUX[i]! * 0.3);
   }
   if (!sim.excPaused) sim.swing = swingAt(t);
   const ey = excavatorY(model);
@@ -494,8 +611,24 @@ function updateDynamic(model: SiteModel, t: number): void {
 }
 
 // camera
-type Camera = { yaw: number; pitch: number; dist: number; tx: number; ty: number; tz: number; fov: number };
-const cam: Camera = { yaw: 0.75, pitch: 0.62, dist: 88, tx: -6, ty: 0, tz: 2, fov: (50 * Math.PI) / 180 };
+type Camera = {
+  yaw: number;
+  pitch: number;
+  dist: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  fov: number;
+};
+const cam: Camera = {
+  yaw: 0.75,
+  pitch: 0.62,
+  dist: 88,
+  tx: -6,
+  ty: 0,
+  tz: 2,
+  fov: (50 * Math.PI) / 180,
+};
 const VIEWS: Record<CameraViewName, Omit<Camera, 'fov'>> = {
   all: { yaw: 0.75, pitch: 0.62, dist: 88, tx: -6, ty: 0, tz: 2 },
   emb: { yaw: 0.42, pitch: 0.62, dist: 40, tx: -2, ty: 2, tz: 0 },
@@ -534,9 +667,18 @@ function computeVP(): void {
   const yy = zz * xx - zx * xz;
   const yz = zx * xy - zy * xx;
   const V = [
-    xx, yx, zx, 0,
-    xy, yy, zy, 0,
-    xz, yz, zz, 0,
+    xx,
+    yx,
+    zx,
+    0,
+    xy,
+    yy,
+    zy,
+    0,
+    xz,
+    yz,
+    zz,
+    0,
     -(xx * eye.x + xy * eye.y + xz * eye.z),
     -(yx * eye.x + yy * eye.y + yz * eye.z),
     -(zx * eye.x + zy * eye.y + zz * eye.z),
@@ -563,7 +705,7 @@ function proj(p: Vec3): { x: number; y: number; w: number } | null {
   if (w < 0.5) return null;
   const cx = M[0]! * p.x + M[4]! * p.y + M[8]! * p.z + M[12]!;
   const cy = M[1]! * p.x + M[5]! * p.y + M[9]! * p.z + M[13]!;
-  return { x: (cx / w * 0.5 + 0.5) * Wc, y: (1 - (cy / w * 0.5 + 0.5)) * Hc, w };
+  return { x: ((cx / w) * 0.5 + 0.5) * Wc, y: (1 - ((cy / w) * 0.5 + 0.5)) * Hc, w };
 }
 
 // layer state
@@ -683,17 +825,19 @@ function sprite(r: number, g: number, b: number): HTMLCanvasElement {
   s.width = 32;
   s.height = 32;
   const x = s.getContext('2d')!;
-  const R8 = (ri * 255) / 31 | 0;
-  const G8 = (gi * 255) / 31 | 0;
-  const B8 = (bi * 255) / 31 | 0;
+  const R8 = ((ri * 255) / 31) | 0;
+  const G8 = ((gi * 255) / 31) | 0;
+  const B8 = ((bi * 255) / 31) | 0;
   const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-  ([
-    [0, 1],
-    [0.25, 0.78],
-    [0.5, 0.37],
-    [0.75, 0.11],
-    [1, 0],
-  ] as const).forEach(([o, a]) => gr.addColorStop(o, `rgba(${R8},${G8},${B8},${a})`));
+  (
+    [
+      [0, 1],
+      [0.25, 0.78],
+      [0.5, 0.37],
+      [0.75, 0.11],
+      [1, 0],
+    ] as const
+  ).forEach(([o, a]) => gr.addColorStop(o, `rgba(${R8},${G8},${B8},${a})`));
   x.fillStyle = gr;
   x.fillRect(0, 0, 32, 32);
   sprites.set(key, s);
@@ -952,7 +1096,7 @@ function tweenStep(dtMs: number): void {
 function setView(view: CameraViewName, durationMs = 800): void {
   const to = { ...cam, ...VIEWS[view] };
   let dy = to.yaw - cam.yaw;
-  dy = ((dy + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  dy = ((((dy + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
   to.yaw = cam.yaw + dy;
   const res = tween?.res;
   if (res) res();
@@ -989,7 +1133,11 @@ export function createViewer(
   let WcLocal = 800;
   let HcLocal = 600;
   let frozen: number | null = null;
-  let currentModel: SiteModel = { ...DEFAULT_MODEL, progress: initial.progress, terrainScale: initial.terrainScale };
+  let currentModel: SiteModel = {
+    ...DEFAULT_MODEL,
+    progress: initial.progress,
+    terrainScale: initial.terrainScale,
+  };
   let raf = 0;
   let last = performance.now();
   const start = performance.now();

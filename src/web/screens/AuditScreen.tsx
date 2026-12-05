@@ -104,7 +104,9 @@ export function AuditScreen(): ReactNode {
             </p>
             <p className="verify-sub">
               検証件数 {verify.checked} 件
-              {verify.headHash ? ` ／ HEAD ${shortenHash(verify.headHash, 14, 8)}` : ' ／ HEAD なし'}
+              {verify.headHash
+                ? ` ／ HEAD ${shortenHash(verify.headHash, 14, 8)}`
+                : ' ／ HEAD なし'}
               {!verify.ok && verify.reason ? ` ／ 理由: ${verify.reason}` : ''}
             </p>
           </div>

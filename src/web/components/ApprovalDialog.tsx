@@ -27,7 +27,11 @@ export function ApprovalContent({
   const tone: BadgeTone =
     approval.status === 'approved' ? 'ok' : approval.status === 'rejected' ? 'ng' : 'warn';
   const statusLabel =
-    approval.status === 'approved' ? '承認済み' : approval.status === 'rejected' ? '却下' : '承認待ち';
+    approval.status === 'approved'
+      ? '承認済み'
+      : approval.status === 'rejected'
+        ? '却下'
+        : '承認待ち';
 
   async function decide(decision: 'approve' | 'reject'): Promise<void> {
     setBusy(decision);
@@ -64,7 +68,9 @@ export function ApprovalContent({
           <Badge tone={tone} dot>
             {statusLabel}
           </Badge>
-          <Badge tone={approval.risk === 'high' ? 'ng' : approval.risk === 'medium' ? 'warn' : 'info'}>
+          <Badge
+            tone={approval.risk === 'high' ? 'ng' : approval.risk === 'medium' ? 'warn' : 'info'}
+          >
             {RISK_LABELS[approval.risk]}
           </Badge>
         </div>
