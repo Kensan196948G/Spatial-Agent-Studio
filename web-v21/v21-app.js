@@ -756,6 +756,9 @@ async function detectScene(){
    Scenarios
    ========================================================= */
 const SC={};
+/* 承認が取れなかった理由（却下／保留／権限なし）の文言は bridge.js が持つ。デモ単体では従来の文言。 */
+const ngText=d=>window.__SAS_REAL__&&window.__SAS_REAL__.notApprovedText?window.__SAS_REAL__.notApprovedText(d):d;
+const apOutcome=()=>window.__SAS_REAL__&&window.__SAS_REAL__.outcome?window.__SAS_REAL__.outcome():null;
 SC.asbuilt=async()=>{
   await phase('perceive');
   await say('perceive','まず現在のビューポートを撮影し、3DGSシーングラフ（物体ラベル・3D BBox・座標）を取得して現場を把握します。');
@@ -784,7 +787,7 @@ SC.asbuilt=async()=>{
   const img=capture(true);
   const ap=await approve({title:'出来形管理帳票（ドラフト）を確定し、レポートに登録',desc:'AIが3DGS点群と設計面の差分から作成した出来形判定です。確定すると業務レポートに登録されます（外部送信は行いません）。',risk:'中（発注者提出書類の基礎資料）',
     kv:[['対象','盛土（施工中）'],['評価点数',s.n+' 点'],['合格率',fmt(s.pass_rate,1)+' %'],['最大不足／過剰',`${fmt(s.min)} m ／ +${fmt(s.max)} m`],['AI判定',verdict]],img});
-  if(!ap.ok){await say('verify','承認されなかったため、帳票は確定せずドラフトのまま保持します。指摘があれば指示してください。');return}
+  if(!ap.ok){await say('verify',ngText('承認されなかったため、帳票は確定せずドラフトのまま保持します。指摘があれば指示してください。'));return}
   addReport({type:'asbuilt',title:'盛土 出来形管理（面管理）',icon:'heat',color:'#38e1ff',verdict:pass?['ok','合格']:['ng','是正要'],
     kv:[['評価方式','3DGS点群 × 設計面 差分（面管理）'],['評価点数',s.n+' 点'],['平均偏差',fmt(s.mean,3)+' m'],['標準偏差',fmt(s.std,3)+' m'],['最大不足',fmt(s.min)+' m'],['最大過剰','+'+fmt(s.max)+' m'],['規格値（サンプル）','±0.20 m'],['合格率',fmt(s.pass_rate,1)+' %'],['規格外（不足／過剰）',`${s.out_under} ／ ${s.out_over} 点`]],
     findings:`盛土天端の一部（北側中央付近）に最大 ${fmt(s.min)}m の不足が面的に分布。追加盛土・再転圧後に再計測を推奨。南側に +${fmt(s.max)}m の過剰があり敷均しで調整可能。`,snapshot:img,approval:ap});
@@ -816,7 +819,7 @@ SC.earthwork=async()=>{
   const img=capture(true);
   const ap=await approve({title:'土量計算・運搬計画を確定し、レポートに登録',desc:'3DGS地形モデルからAIが算出した土量と運搬台数の試算です。土量変化率・積載量はサンプル値です。',risk:'中（工程・原価計画に影響）',
     kv:[['切土量（地山）',fmt(v.cut_m3,0)+' m³'],['盛土必要量',fmt(need,1)+' m³'],['運搬土量（ほぐし）',fmt(hp.loose_haul_m3,1)+' m³'],['ダンプ台数（盛土へ）',hp.truck_trips+' 台'],['余剰地山の場外搬出',hp.haul_out_trips+' 台（延べ）']],img});
-  if(!ap.ok){await say('verify','承認されなかったため、計算結果はドラフトのまま保持します。');return}
+  if(!ap.ok){await say('verify',ngText('承認されなかったため、計算結果はドラフトのまま保持します。'));return}
   addReport({type:'earthwork',title:'土量計算・運搬計画',icon:'volume',color:'#ffb547',verdict:['wa','要配分計画'],
     kv:[['切土範囲面積',fmt(v.area_m2,0)+' m²'],['切土量（地山）',fmt(v.cut_m3,0)+' m³'],['盛土 設計体積',fmt(b.design_volume_m3,0)+' m³'],['盛土 現況体積',fmt(b.current_volume_m3,0)+' m³'],['不足／過剰',`${fmt(b.shortage_m3,1)} ／ ${fmt(b.surplus_m3,1)} m³`],['盛土必要量（締固め後）',fmt(need,1)+' m³'],['変化率 C／L（サンプル）',`${Cf} ／ ${Lf}`],['運搬土量（ほぐし）',fmt(hp.loose_haul_m3,1)+' m³'],['ダンプ台数（'+cap+'m³積）',hp.truck_trips+' 台'],['残地山（余剰）',fmt(hp.surplus_bank_m3,0)+' m³'],['場外搬出（仮定）',`ほぐし ${fmt(hp.haul_out_loose_m3,0)} m³ ／ 延べ ${hp.haul_out_trips} 台`]],
     findings:`盛土の不足分は切土で十分賄える。切土の大部分は余剰となるため、場外搬出または他工区への流用を含む土量配分計画を作成すること。`,snapshot:img,approval:ap});
@@ -859,7 +862,7 @@ SC.safety=async()=>{
   const ap=await approve({title:'重機オペレーターへ「旋回一時停止」アラートを送信',desc:'デモでは画面内の重機アニメーション停止と通知のみを行います。実運用では現場の無線・警報装置連携を想定し、最終判断は必ず人が行います。',risk:'高（作業停止を伴う）',
     kv:[['危険エリア','HZ-01 半径 '+fmt(R,1)+' m'],['侵入','あり：'+(res.events[0]?res.events[0].worker:'-')],['最小離隔',fmt(res.min_distance_m,1)+' m'],['人物情報','匿名ID・位置のみ（外見情報なし）']],img});
   if(ap.ok){sim.excPaused=true;intr=false;toast('バックホウ：旋回一時停止（デモ）','exc','#ffb547',4500);await say('verify','アラートを送信し、旋回を一時停止しました。作業員の退避確認後、オペレーターの判断で再開してください。')}
-  else await say('verify','承認されなかったため、アラートは送信しません。監視は継続可能です。');
+  else await say('verify',ngText('承認されなかったため、アラートは送信しません。監視は継続可能です。'));
   addReport({type:'safety',title:'重機 安全離隔チェック',icon:'hazard',color:'#ff5d6c',verdict:res.intrusion?['ng','侵入あり']:['ok','侵入なし'],
     kv:[['危険エリア','HZ-01（旋回中心）'],['作業半径（実測）',fmt(reach?reach.dh:6.4)+' m'],['設定半径',fmt(R,1)+' m'],['監視時間',fmt(res.monitored_s,1)+' s'],['侵入イベント',res.events.map(e=>`${e.worker} ${fmt(e.distance_m,1)}m`).join(', ')||'なし'],['最小離隔',`${fmt(res.min_distance_m,1)} m（${res.min_worker}）`],['アラート送信',ap.ok?'送信（旋回一時停止）':'未送信']],
     findings:'旋回範囲内への立入りが発生。立入禁止柵・誘導員の配置、合図者との連携手順の再周知を推奨。人物は匿名化して扱い、個人の評価・監視には使用しない。',snapshot:img,approval:ap});
@@ -887,7 +890,7 @@ SC.inspect=async()=>{
   const img=capture(true);
   const ap=await approve({title:'護岸 点検調書（ドラフト）をレポートに登録',desc:'3DGS点群からAIが検出・計測した変状一覧です。幅の計測は近接目視で補完が必要です。',risk:'中（維持管理計画の基礎資料）',
     kv:rows.map(r=>[r.c.id,`延長 ${fmt(r.c.len)}m ／ 端点間 ${fmt(r.m?r.m.d:0)}m ／ ${r.c.cls}`]),img});
-  if(!ap.ok){await say('verify','承認されなかったため、点検調書はドラフトのまま保持します。');return}
+  if(!ap.ok){await say('verify',ngText('承認されなかったため、点検調書はドラフトのまま保持します。'));return}
   addReport({type:'inspect',title:'護岸 変状点検（ひび割れ）',icon:'crack',color:'#8b7bff',verdict:rows.some(r=>r.c.cls.startsWith('Ⅲ'))?['ng','早期措置あり']:['ok','経過観察'],
     kv:rows.flatMap(r=>[[`${r.c.id} 延長（折れ線）`,fmt(r.c.len)+' m'],[`${r.c.id} 端点間距離`,fmt(r.m?r.m.d:0)+' m'],[`${r.c.id} 判定区分`,r.c.cls]]),
     findings:'Ⅲ判定箇所は早期に近接目視・幅計測を実施し、補修工法（注入・充填等）を検討すること。判定区分は本サンプルの仮基準であり、実業務では各管理者の点検要領に従う。',snapshot:img,approval:ap});
@@ -908,12 +911,12 @@ async function runScenario(key,userText){
   bubble('user',null,null,esc(userText||SC_NAME[key]+'をお願いします'));audit('HUMAN','TASK',userText||SC_NAME[key]);con(`タスク開始：${SC_NAME[key]}（${MNAME[whoFor('reason')]}）`);
   let ok=false;SAS.emit('task',{key,state:'start'});
   try{if(C.VER.idx!==C.VER.list.length-1){await phase('perceive');await say('perceive',`表示中の3DGS版（${C.VER.list[C.VER.idx].d}）が最新ではありません。最新版（${C.VER.list[C.VER.list.length-1].d}）に切り替えてから作業します。`);await clickEl('#verBar .vchip:last-of-type','4D：最新版に切替');await wait(400)}
-    await SC[key]();ok=true;$(`.task[data-sc="${key}"]`).classList.add('done');tlAdd('verify','完了','checkc');toast(`タスク完了：${SC_NAME[key]}`,'checkc','#3ee07f')}
-  catch(e){if(e instanceof Abort){bubble('ai',whoFor('verify'),null,'ユーザー操作により停止しました。途中までの計測結果は保持しています。');tlAdd('verify','停止','stop');audit('HUMAN','STOP',SC_NAME[key])}
+    await SC[key]();ok=true;const o=apOutcome();$(`.task[data-sc="${key}"]`).classList.toggle('done',!o);tlAdd('verify',o?o.label:'完了',o?'clock':'checkc');toast(o?`${o.label}：${SC_NAME[key]}`:`タスク完了：${SC_NAME[key]}`,o?'clock':'checkc',o?'#ffb547':'#3ee07f')}
+  catch(e){if(e instanceof Abort){bubble('ai',whoFor('verify'),null,'ユーザー操作により停止しました。途中までの計測結果は保持しています。'+(apOutcome()?apOutcome().stopNote:''));tlAdd('verify','停止','stop');audit('HUMAN','STOP',SC_NAME[key])}
     else{console.error(e);bubble('ai',whoFor('verify'),null,'エラーが発生したため中断しました：'+esc(e.message));toast('エラー：'+esc(e.message),'alert','#ff5d6c')}}
   finally{AG.running=false;AG.paused=false;AG.abort=false;$$('.task').forEach(t=>t.classList.remove('running'));$('#agState').className='st';$('#agState').innerHTML='<i></i>待機中';$('#loop').classList.remove('run');$$('#loop .node').forEach(n=>n.classList.remove('on'));
     vp.classList.remove('autopilot');$('#banner').classList.remove('show');curEl.classList.remove('show');$('#cPause').disabled=true;$('#cStop').disabled=true;$('#cPause').innerHTML=icon('pause');ST.hi.clear();if(TOOL.cur!=='select')setTool('select');
-    audit('SYSTEM','TASK_END',`${SC_NAME[key]} ${ok?'完了':'中断'} steps=${AG.steps} actions=${AG.acts} tools=${AG.tools}`);SAS.emit('task',{key,state:ok?'done':'stop',tok:AG.tok});if(ok)SAS.emit('notify',{ic:'checkc',c:'#3ee07f',title:`AIタスク完了：${SC_NAME[key]}`,body:`${MNAME[whoFor('reason')]}・UI操作${AG.acts}回／ツール${AG.tools}回。${window.__SAS_REAL__&&window.__SAS_REAL__.demoOnly(key)?'この業務はデモのみです（保存されません）':'結果はレポートに登録されています'}。`,act:'report'});con(`タスク${ok?'完了':'終了'}：${SC_NAME[key]}`)}
+    audit('SYSTEM','TASK_END',`${SC_NAME[key]} ${ok?(apOutcome()?apOutcome().label:'完了'):'中断'} steps=${AG.steps} actions=${AG.acts} tools=${AG.tools}`);SAS.emit('task',{key,state:ok?(apOutcome()?'unconfirmed':'done'):'stop',tok:AG.tok});const o=apOutcome();if(ok)SAS.emit('notify',o?{ic:'clock',c:'#ffb547',title:`AIタスク終了（${o.label}）：${SC_NAME[key]}`,body:o.text,act:o.act}:{ic:'checkc',c:'#3ee07f',title:`AIタスク完了：${SC_NAME[key]}`,body:`${MNAME[whoFor('reason')]}・UI操作${AG.acts}回／ツール${AG.tools}回。${window.__SAS_REAL__&&window.__SAS_REAL__.demoOnly(key)?'この業務はデモのみです（保存されません）':'結果はレポートに登録されています'}。`,act:'report'});con(`タスク${ok&&!o?'完了':'終了'}：${SC_NAME[key]}`)}
 }
 $$('.task').forEach(t=>t.addEventListener('click',()=>runScenario(t.dataset.sc)));
 function route(s){if(/出来形|ヒート|設計面|偏差|仕上/.test(s))return'asbuilt';if(/土量|体積|切土|運搬|残土|土工/.test(s))return'earthwork';if(/安全|離隔|危険|重機|旋回|作業員|ヒヤリ|バックホウ/.test(s))return'safety';if(/護岸|ひび|亀裂|点検|変状|クラック/.test(s))return'inspect';if(/盛土/.test(s))return'asbuilt';return null}

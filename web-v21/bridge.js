@@ -1073,6 +1073,60 @@
   const isDemoOnly = (task) => !SERVER_TASKS.includes(task);
   let demoReportSeq = 0;
 
+  /* ---- 承認が取れなかった理由（却下／保留／権限なし）の記録と表示文言 ---- */
+
+  // 保留ボタンが承認待ちを解除する値。true/false（承認/却下）と取り違えないよう Symbol にする。
+  const HOLD = Symbol('hold');
+  const NOT_DONE = {
+    asbuilt: '帳票は確定していません',
+    earthwork: '計算結果は確定していません',
+    safety: 'アラートは送信していません',
+    inspect: '点検調書は確定していません',
+  };
+  // 実行中のシナリオで承認が取れなかった場合だけ値を持つ（開始時に null へ戻す）。
+  let outcome = null;
+
+  function notApproved(reason, { stopped = false } = {}) {
+    const task = A.AG.task;
+    const demo = isDemoOnly(task);
+    const [lead, label, where] = {
+      rejected: ['却下されたため', '却下', '却下は監査ログに記録しました。'],
+      held: ['保留にしたため', '保留', '承認依頼は承認待ちのままです。'],
+      no_permission: [
+        '承認権限がないため',
+        demo ? '権限なし' : '承認待ち',
+        '承認依頼を承認待ちに登録しました。',
+      ],
+    }[reason];
+    const place = demo ? `${DEMO_ONLY_LABEL}：承認待ち・監査ログには残りません。` : where;
+    const text = `${lead}、${NOT_DONE[task] || '確定していません'}。${place}`;
+    outcome = {
+      label: `${label}・未確定`,
+      text: task === 'safety' ? `${text}監視は継続可能です。` : text,
+      act: demo ? undefined : 'approvals',
+      // 停止ボタンで保留になった場合に、停止の吹き出しへ添える。
+      stopNote: stopped && !demo ? where : '',
+    };
+    return { ok: false, reason };
+  }
+
+  const notApprovedText = (fallback) => (outcome ? outcome.text : fallback);
+
+  function addHoldButton() {
+    const reject = $('#apNo');
+    if (!reject || $('#apHold')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'apHold';
+    button.className = 'btn';
+    button.title = '判断を送らず、あとで決めます';
+    button.innerHTML = `${ic('clock', 'i sm')}保留`;
+    button.addEventListener('click', () => {
+      if (A.AG.approveRes) A.AG.approveRes(HOLD);
+    });
+    reject.before(button);
+  }
+
   function setDemoNotice(on) {
     let note = $('#sasApDemo');
     if (!note) {
@@ -1081,7 +1135,7 @@
       note = document.createElement('div');
       note.id = 'sasApDemo';
       note.className = 'note';
-      note.textContent = `${DEMO_ONLY_LABEL}：この業務はサーバ未対応です。承認・却下しても承認履歴・レポート・監査ログには残りません。`;
+      note.textContent = `${DEMO_ONLY_LABEL}：この業務はサーバ未対応です。承認・却下・保留のいずれでも承認履歴・レポート・監査ログには残りません。`;
       body.prepend(note);
     }
     note.hidden = !on;
@@ -1090,7 +1144,7 @@
   async function demoApprove(spec) {
     if (!state.user || !state.user.canApprove) {
       A.toast(`${DEMO_ONLY_LABEL}：承認権限がないため確定操作はできません`, 'lock', '#ffb547', 4200);
-      return { ok: false };
+      return notApproved('no_permission');
     }
     showApprovalModal({
       title: `【デモのみ】${spec.title}`,
@@ -1102,10 +1156,12 @@
     $$('#apYes, #apNo').forEach((button) => {
       button.disabled = false;
     });
-    const ok = await waitApproval();
+    const answer = await waitApproval();
     hideApprovalModal();
     if (!A.AG.abort) A.toast(`${DEMO_ONLY_LABEL}：サーバには何も記録していません`, 'info', '#ffb547', 4200);
-    return { ok, by: `${state.user.name || ''}（${DEMO_ONLY_LABEL}）`, at: new Date().toISOString() };
+    if (A.AG.abort || answer === HOLD) return notApproved('held', { stopped: A.AG.abort });
+    if (!answer) return notApproved('rejected');
+    return { ok: true, by: `${state.user.name || ''}（${DEMO_ONLY_LABEL}）`, at: new Date().toISOString() };
   }
 
   async function realApprove(spec) {
@@ -1113,8 +1169,8 @@
     if (isDemoOnly(task)) return demoApprove(spec);
     const site = siteById(state.selectedSiteId);
     if (!site) {
-      A.toast('現場が選択されていません', 'alert', '#ffb547');
-      return { ok: false };
+      // 承認依頼は登録されていないので「却下」「保留」にせず、失敗として扱う。
+      throw new Error('現場が選択されていないため、承認依頼を登録できませんでした');
     }
     // API の失敗は「却下」ではない。例外にして、エージェントに失敗として説明させる。
     const failed = (what, err) =>
@@ -1130,7 +1186,7 @@
     const hold = async () => {
       await reload();
       A.toast('停止しました。承認依頼は保留（承認待ちのまま）です', 'clock', '#ffb547', 6000);
-      return { ok: false };
+      return notApproved('held', { stopped: true });
     };
 
     let ap;
@@ -1148,14 +1204,21 @@
     if (!state.user || !state.user.canApprove) {
       A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
       await reload();
-      return { ok: false };
+      return notApproved('no_permission');
     }
     showApprovalModal(ap);
     setDemoNotice(false);
-    const ok = await waitApproval();
+    const answer = await waitApproval();
     hideApprovalModal();
     // 停止ボタンは abort を立ててから承認待ちを解除するため、ここで却下と判別できる。
     if (A.AG.abort) return hold();
+    // 保留ボタンはサーバへ何も送らず、pending のまま正常終了する。
+    if (answer === HOLD) {
+      await reload();
+      A.toast('保留にしました。承認依頼は承認待ちに残っています', 'clock', '#ffb547', 6000);
+      return notApproved('held');
+    }
+    const ok = answer === true;
     let decision;
     try {
       decision = await api(`/approvals/${encodeURIComponent(ap.id)}/decision`, {
@@ -1178,6 +1241,7 @@
       ok ? '#3ee07f' : '#ff5d6c',
       3600,
     );
+    if (!ok) return notApproved('rejected');
     return {
       ok,
       by: (decision.approval && decision.approval.decidedBy && decision.approval.decidedBy.name) || (state.user && state.user.name) || '',
@@ -1342,7 +1406,13 @@
       decide: realDecide,
       addReport: realAddReport,
       demoOnly: isDemoOnly,
+      notApprovedText,
+      outcome: () => outcome,
     };
+    addHoldButton();
+    window.SAS.on('task', (t) => {
+      if (t.state === 'start') outcome = null;
+    });
     markDemoOnlyTasks();
     useServerAuditOnGovernance();
     keepRealKpis();
