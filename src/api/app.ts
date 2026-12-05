@@ -100,6 +100,13 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   app.setErrorHandler((error, req, reply) => {
     req.log.error({ err: error }, 'unhandled error');
     if (reply.sent) return;
+    // 壊れた JSON・本文超過・未対応の Content-Type などはクライアント起因として返す。
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      return reply
+        .code(status)
+        .send({ error: { code: 'BAD_REQUEST', message: 'リクエストが不正です。' } });
+    }
     return reply.code(500).send({
       error: { code: 'INTERNAL_ERROR', message: 'サーバ内部エラーが発生しました。' },
     });

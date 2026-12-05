@@ -91,8 +91,12 @@ async function audit(
 ): Promise<AuditEvent | null> {
   const client = await pool.connect();
   try {
-    return await appendAudit(client, actor, type, detail);
+    await client.query('BEGIN');
+    const event = await appendAudit(client, actor, type, detail);
+    await client.query('COMMIT');
+    return event;
   } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
     console.error('[audit] append failed:', (error as Error).message);
     return null;
   } finally {
@@ -130,7 +134,13 @@ const isUuid = (value: string): boolean => UUID_RE.test(value);
 const runSchema = z.object({ task: z.enum(['asbuilt', 'safety']) });
 const decisionSchema = z.object({
   decision: z.enum(['approve', 'reject']),
-  note: z.string().trim().max(500).optional(),
+  // PostgreSQL の text は NUL を保存できないため、DB に渡す前に拒否する。
+  note: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((value) => !value.includes('\u0000'))
+    .optional(),
 });
 
 const loginAttempts = new Map<string, { count: number; firstAt: number }>();
@@ -719,6 +729,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       );
     }
 
+    let committedReport: Report | null = null;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -782,14 +793,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       }
 
       await client.query('COMMIT');
-      const approval = await loadApprovalById(pool, id);
-      return { approval, report };
+      committedReport = report;
     } catch (error) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
       client.release();
     }
+    // 接続を返してから再取得する（保持したまま取得するとプール枯渇時に確定済みが 500 になる）。
+    const approval = await loadApprovalById(pool, id);
+    return { approval, report: committedReport };
   });
 
   // ---------- reports ----------

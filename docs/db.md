@@ -29,7 +29,7 @@ export TEST_DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/spatial_agent_stu
 
 ## 2. Migration
 
-- 場所：`db/migrations/*.sql`（現在 `001_init.sql`）
+- 場所：`db/migrations/*.sql`（現在 `001_init.sql`、`002_audit_no_truncate.sql`）
 - 適用履歴：`schema_migrations`（ファイル名 + 適用日時）
 - 実行：
 
@@ -98,6 +98,8 @@ pnpm run db:seed
 ## 5. 監査ログの整合性
 
 - `audit_events` は `BEFORE UPDATE OR DELETE` トリガで例外を発生（追記専用）。
+- `TRUNCATE` も `002` の文トリガで拒否します（切り戻し：`DROP TRIGGER trg_audit_no_truncate ON audit_events;`）。
+- 追記（`appendAudit`）はトランザクション内で呼びます。`pg_advisory_xact_lock` を COMMIT まで保持し、連鎖の分岐を防ぎます。
 - `hash = SHA-256(prev_hash | createdAt | actor | type | detail)`。
 - 検証：
 
