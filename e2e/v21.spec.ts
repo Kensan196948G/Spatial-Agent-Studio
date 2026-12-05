@@ -238,6 +238,27 @@ test('回帰B: 判断の送信失敗は却下と区別して説明する', async
   await expect(thought).not.toContainText('承認されなかった');
 });
 
+test('回帰B: 判断の送信中の停止は、確定した結果を停止扱いにしない', async ({ page }) => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/approvals/*/decision', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await login(page);
+  await runAsbuiltUntilApproval(page);
+  const request = page.waitForRequest('**/api/approvals/*/decision');
+  await page.locator('#apYes').click();
+  await request;
+  await page.locator('#cStop').click();
+  release();
+  await expect(page.locator('#toasts')).toContainText('結果を反映します');
+  await expect(page.locator('#agState')).toContainText('待機中', { timeout: 60_000 });
+  await expect(page.locator('#p-think')).not.toContainText('停止しました');
+});
+
 async function asManagerIdentity(page: Page) {
   await page.route('**/cdn-cgi/access/get-identity', (route) =>
     route.fulfill({

@@ -422,7 +422,7 @@
       refresh.call(page);
       renderGovAudit();
       reloadGovAudit().catch((err) => {
-        A.toast(`監査ログを再読込できませんでした：${err.message || ''}`, 'alert', '#ffb547', 5000);
+        A.toast(`監査ログを再読込できませんでした：${esc(err.message || '')}`, 'alert', '#ffb547', 5000);
       });
     };
   }
@@ -1166,6 +1166,11 @@
       await reload();
       throw failed('承認判断の送信結果を確認できませんでした', err);
     }
+    // 送信中に「停止」が押されても判断はサーバで確定済み。停止扱いにせず結果を反映する。
+    if (A.AG.abort) {
+      A.AG.abort = false;
+      A.toast('判断は送信済みのため取り消せません。結果を反映します', 'info', '#ffb547', 5000);
+    }
     await reload();
     A.toast(
       ok ? '承認しました。レポートを登録しました。' : '却下しました。監査ログに記録しました。',
@@ -1190,11 +1195,15 @@
         method: 'POST',
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
-      await refreshAll();
-      A.toast(ok ? '承認しました' : '却下しました', ok ? 'checkc' : 'x', ok ? '#3ee07f' : '#ff5d6c');
     } catch (err) {
-      A.toast(err.message || '判断の送信に失敗しました', 'alert', '#ff5d6c', 5000);
+      A.toast(esc(err.message || '判断の送信に失敗しました'), 'alert', '#ff5d6c', 5000);
+      return;
     }
+    A.toast(ok ? '承認しました' : '却下しました', ok ? 'checkc' : 'x', ok ? '#3ee07f' : '#ff5d6c');
+    // 判断は確定済み。再読込の失敗を判断の失敗として表示しない。
+    await refreshAll().catch(() => {
+      A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
+    });
   }
 
   async function realAddReport(report) {
