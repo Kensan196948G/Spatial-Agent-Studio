@@ -245,7 +245,7 @@ nohup /usr/local/bin/cloudflared --no-autoupdate \
 
 ```bash
 curl -s https://sas-api.mirai-dx-platform.com/api/health
-# {"ok":true,"db":"up","version":"0.1.0","time":"...","aiMode":"demo-deterministic"}
+# {"ok":true,"db":"up","version":"0.1.0","commit":"<稼働中の short SHA>","time":"...","aiMode":"demo-deterministic"}
 ```
 
 ### CORSプリフライト

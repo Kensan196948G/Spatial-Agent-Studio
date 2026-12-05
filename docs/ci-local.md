@@ -19,22 +19,28 @@ main の ruleset はこのステータスを **Required Check** として要求�
 ## 実行方法
 
 ```bash
-# PRのheadをチェックアウトした状態で
+# PRのheadをチェックアウトし、作業ツリーが clean な状態で
 pnpm ci:local
-# または特定SHA
+# SHA を指定する場合も、チェックアウト中の HEAD と一致する必要がある
 pnpm ci:local <sha>
+# 未コミットの変更を試す（ステータスは投稿しない）
+CI_LOCAL_SKIP_STATUS=1 pnpm ci:local
 ```
 
 実行内容（すべて必須）：
 
 | 順序 | ステップ | 内容 |
 | :-- | :-- | :-- |
-| 1 | typecheck | `pnpm run typecheck` |
-| 2 | lint | `pnpm run lint` |
-| 3 | unit | `pnpm run test:unit` |
-| 4 | api-integration | `pnpm run test:api`（test DB reset→migrate→seed） |
-| 5 | e2e | `pnpm run test:e2e`（test DB reset + build + Playwright 4 tests） |
-| 6 | secret-scan | `pnpm run secret-scan` |
+| 1 | format | `pnpm run format:check` |
+| 2 | typecheck | `pnpm run typecheck` |
+| 3 | lint | `pnpm run lint` |
+| 4 | unit | `pnpm run test:unit` |
+| 5 | api-integration | `pnpm run test:api`（test DB reset→migrate→seed） |
+| 6 | e2e | `pnpm run test:e2e`（test DB reset + build + Playwright） |
+| 7 | secret-scan | `pnpm run secret-scan` |
+| 8 | dependency-audit | `pnpm run audit:high` |
+
+実行中に HEAD や作業ツリーが変わった場合は `failure`（`checkout-drift`）になります。
 
 成功すると以下を投稿します。
 
