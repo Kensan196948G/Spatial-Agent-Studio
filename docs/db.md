@@ -98,7 +98,7 @@ pnpm run db:seed
 ## 5. 監査ログの整合性
 
 - `audit_events` は `BEFORE UPDATE OR DELETE` トリガで例外を発生（追記専用）。
-- `TRUNCATE` も `002` の文トリガで拒否します（切り戻し：`DROP TRIGGER trg_audit_no_truncate ON audit_events;`）。
+- `TRUNCATE` も `002` の文トリガで拒否します（切り戻し：`DROP TRIGGER trg_audit_no_truncate ON audit_events;` の後、`schema_migrations` の `002` の行を削除）。
 - 追記（`appendAudit`）はトランザクション内で呼びます。`pg_advisory_xact_lock` を COMMIT まで保持し、連鎖の分岐を防ぎます。
 - `hash = SHA-256(prev_hash | createdAt | actor | type | detail)`。
 - 検証：

@@ -92,6 +92,10 @@ async function audit(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // 監査の欠落を避けるため、単発追記はロック待ちで打ち切らない
+    // （ロック保持側はプール既定の statement / idle タイムアウトで解放される）。
+    await client.query('SET LOCAL lock_timeout = 0');
+    await client.query('SET LOCAL statement_timeout = 0');
     const event = await appendAudit(client, actor, type, detail);
     await client.query('COMMIT');
     return event;
