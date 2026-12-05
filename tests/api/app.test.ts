@@ -4,6 +4,9 @@ import { Client } from 'pg';
 import { buildApp } from '../../src/api/app';
 import { loadConfig } from '../../src/api/config';
 import { appendAudit, verifyAuditChain } from '../../src/api/audit';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 const TEST_DB =
   process.env.TEST_DATABASE_URL ??
@@ -598,5 +601,27 @@ describe('Spatial Agent Studio API', () => {
       payload: JSON.stringify({ email: 'a'.repeat(1024 * 1024 + 1) }),
     });
     expect(huge.statusCode).toBe(413);
+  });
+
+  it('applies the error handler when the static UI is served, as in production', async () => {
+    const staticDir = mkdtempSync(path.join(tmpdir(), 'sas-static-'));
+    writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html>');
+    const served = await buildApp({ ...config, staticDir });
+    try {
+      await served.ready();
+      const res = await served.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'content-type': 'application/json' },
+        payload: '{not json',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({
+        error: { code: 'BAD_REQUEST', message: 'リクエストが不正です。' },
+      });
+    } finally {
+      await served.close();
+      rmSync(staticDir, { recursive: true, force: true });
+    }
   });
 });

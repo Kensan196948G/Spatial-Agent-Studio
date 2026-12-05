@@ -74,6 +74,23 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     return payload;
   });
 
+  // ルート登録より前に設定すること。後で設定すると、静的配信の `await register` を挟む本番構成では
+  // ルートに適用されず、内部エラーの文言がそのまま応答に出る。
+  app.setErrorHandler((error, req, reply) => {
+    req.log.error({ err: error }, 'unhandled error');
+    if (reply.sent) return;
+    // 壊れた JSON・本文超過・未対応の Content-Type などはクライアント起因として返す。
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      return reply
+        .code(status)
+        .send({ error: { code: 'BAD_REQUEST', message: 'リクエストが不正です。' } });
+    }
+    return reply.code(500).send({
+      error: { code: 'INTERNAL_ERROR', message: 'サーバ内部エラーが発生しました。' },
+    });
+  });
+
   registerRoutes(app, { pool, config });
 
   if (existsSync(config.staticDir)) {
@@ -94,21 +111,6 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
         code: 'NOT_BUILT',
         message: 'WebUIが未ビルドです。`pnpm build` を実行してください。',
       },
-    });
-  });
-
-  app.setErrorHandler((error, req, reply) => {
-    req.log.error({ err: error }, 'unhandled error');
-    if (reply.sent) return;
-    // 壊れた JSON・本文超過・未対応の Content-Type などはクライアント起因として返す。
-    const status = (error as { statusCode?: number }).statusCode;
-    if (status && status >= 400 && status < 500) {
-      return reply
-        .code(status)
-        .send({ error: { code: 'BAD_REQUEST', message: 'リクエストが不正です。' } });
-    }
-    return reply.code(500).send({
-      error: { code: 'INTERNAL_ERROR', message: 'サーバ内部エラーが発生しました。' },
     });
   });
 
