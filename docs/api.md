@@ -96,10 +96,19 @@ POST /api/sites/:id/runs
 
 | Method | Path | 認証 | 説明 |
 | :-- | :-- | :-- | :-- |
-| GET | `/api/approvals?status=pending\|approved\|rejected\|all` | 必須 | 承認一覧 |
+| GET | `/api/approvals?status=pending\|approved\|rejected\|all&cursor=...` | 必須 | 承認一覧（新しい順・1回最大100件、`status` 既定は `pending`） |
 | GET | `/api/approvals/:id` | 必須 | 承認詳細 |
 | POST | `/api/approvals/:id/decision` | managerのみ | `{ decision: "approve"\|"reject", note?: string }` |
 | GET | `/api/reports` | 必須 | 全レポート（最大50） |
+
+#### 承認一覧のページング
+
+- 応答は `{ approvals, nextCursor? }`。並びは `created_at` の降順、同時刻は `id` の降順。
+- 続きがある場合だけ `nextCursor` が付く。無ければ項目自体を省く。
+- 続きは同じ `status` に `cursor=<nextCursor>` を付けて取得する。値の中身は解釈しない（形式は変わりうる）。
+- `cursor` は任意。省略すると先頭から。形式不正・複数指定は `400 INVALID_QUERY`。
+- カーソルより古い依頼を返すため、取得の合間に増えた新しい依頼は次ページに含まれない（先頭から再取得する）。
+- `cursor` を知らない旧版APIは無視して先頭を返し、`nextCursor` も付けない。利用側は `nextCursor` が無ければ終端とし、`id` の重複を除く。
 
 ```json
 POST /api/approvals/:id/decision

@@ -29,6 +29,15 @@ Environment=SAS_REQUIRE_ACCESS_JWT=true
 Environment=SAS_ACCESS_TEAM_DOMAIN=https://winter-lake-f4c9.cloudflareaccess.com
 Environment=SAS_ACCESS_AUD=d62ec50f26efc45295acff076d5b533483c6b3912aa2159a7f2129b406ef78b1
 
+# 権限の制限（docs/deploy.md §2.10）。いずれも mount / user namespace を使わない。
+# MemoryDenyWriteExecute は V8 の JIT が動かなくなるため指定しない。
+NoNewPrivileges=yes
+UMask=0077
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
 ExecStart=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/node_modules/.bin/tsx src/api/server.ts
 Restart=on-failure
 RestartSec=3

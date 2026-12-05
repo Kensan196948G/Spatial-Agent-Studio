@@ -28,6 +28,7 @@ scripts/healthcheck.sh
 ```
 
 本番 API の確認は `curl -s --max-time 5 http://127.0.0.1:7460/api/health` です。
+直近24時間の 4xx / 429 / 5xx の件数は `scripts/ops-status.sh` で確認できます。
 
 判定：
 - 本番の API は応答するが画面だけ異常 → メイン checkout の `dist/web` と Access を確認（Staging の画面は Pages）
@@ -81,9 +82,10 @@ systemctl --user restart spatial-agent-studio-prod.service
 curl -s http://127.0.0.1:7460/api/health
 ```
 
-Staging は別の checkout（`~/.local/share/spatial-agent-studio/staging-app`）を実行します。戻す場合は
-そこで `git checkout --detach <commit>` と `env -u NODE_ENV pnpm install --frozen-lockfile --prod=false` を行い、
-`spatial-agent-studio.service` を再起動します。
+Staging は別の checkout（`~/.local/share/spatial-agent-studio/staging-app`）を実行します。戻す手順と、
+戻した後の `staging.sha` の注意は [deploy.md §2.8.1](../deploy.md) を参照してください。
+
+**API unit の権限制限が原因の場合**（起動失敗・EPERM）：退避した unit を書き戻します（[deploy.md §2.10](../deploy.md)）。
 
 **DB**：直近バックアップから復元（破壊的操作のため**人の判断**）。
 

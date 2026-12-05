@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 運用状態の一覧（読み取り専用・ローカルのみ。外部送信しない。API には公開しない）。
 # 使い方: scripts/ops-status.sh
-# 終了コード: NG が1件でもあれば 1。WARN（後から追加したジョブの未導入・未実行）だけなら 0。
+# 終了コード: NG が1件でもあれば 1。WARN（後から追加したジョブの未導入・未実行、少数の 5xx / 429 など）だけなら 0。
+# API の件数は直近24時間の journal から数える（件数と割合だけを表示し、URL・IP・本文は出さない）。
 # 鮮度の基準: health 15分 / バックアップ・監査書き出し 36時間 / 復元確認・依存監査 8日。
 set -uo pipefail
 
@@ -127,6 +128,66 @@ check_latest "staging backup" "$DATA_DIR/backups" 'spatial_agent_studio_preview-
 check_latest "prod backup" "$DATA_DIR/backups" 'spatial_agent_studio_prod-*.dump' 129600
 check_latest "staging audit export" "$DATA_DIR/audit-exports" \
   'audit-spatial_agent_studio_preview-*.csv' 129600
+
+# 強制終了されたバックアップの書きかけ（60分超）。削除は次回の backup-db.sh が行う。
+partials="$(find "$DATA_DIR/backups" -maxdepth 1 -type f -name '*-????????T??????Z.dump.partial' -mmin +60 \
+  -printf '%f ' 2>/dev/null)"
+if [ -n "$partials" ]; then
+  warn "古いバックアップ一時ファイルが残っています（同じDBの次回バックアップで削除）: $partials"
+else
+  ok "古いバックアップ一時ファイルはありません"
+fi
+
+# <表示名> <unit>
+# Fastify(pino) の "incoming request"（req.url を持つ）と "request completed" / "request errored"
+# （res.statusCode を持つ）を pid+reqId で対応づける。jq の出力は番号・真偽値・状態コードだけにする。
+# /api/health は監視の定期アクセスで割合を薄めるため、判定からは除く（停止は health の項で検知する）。
+# NG: health 以外の 5xx が10件以上かつ5%以上。少ない母数の数件は WARN にとどめる。
+check_api_errors() {
+  local label=$1 unit=$2 counts total health c4 c429 c5 base base5
+  if ! counts="$(
+    journalctl --user -u "$unit" --since '24 hours ago' -o cat --no-pager 2>/dev/null |
+      jq -Rr 'fromjson? | objects
+        | if .msg == "incoming request" then
+            "I \(.pid):\(.reqId) \((.req.url? // "" | split("?")[0]) == "/api/health")"
+          elif .msg == "request completed" or .msg == "request errored" then
+            "C \(.pid):\(.reqId) \(.res.statusCode? | numbers)"
+          else empty end' 2>/dev/null |
+      awk '
+        $1 == "I" && $3 == "true" { is_health[$2] = 1 }
+        $1 == "C" {
+          total++
+          h = ($2 in is_health)
+          if (h) { health++; delete is_health[$2] }
+          if ($3 >= 400 && $3 < 500) c4++
+          if ($3 == 429) c429++
+          if ($3 >= 500) { c5++; if (h) h5++ }
+        }
+        END { printf "%d %d %d %d %d %d %d\n", total, health, c4, c429, c5, total - health, c5 - h5 }'
+  )"; then
+    warn "$label のログを集計できません（journalctl / jq）"
+    return
+  fi
+  read -r total health c4 c429 c5 base base5 <<<"$counts"
+  if [ "$total" -eq 0 ]; then
+    warn "$label リクエストの完了ログがありません（停止・ログレベル・ログ保持を確認）"
+    return
+  fi
+  local rate detail
+  rate="$(awk -v e="$base5" -v n="$base" 'BEGIN { printf "%.1f", n ? e * 100 / n : 0 }')"
+  detail="$label 総数=$total（うち health=$health） 4xx=$c4（うち429=$c429） 5xx=$c5 health以外の5xx率=$rate%（$base5/$base）"
+  if [ "$base5" -ge 10 ] && [ $((base5 * 100)) -ge $((base * 5)) ]; then
+    ng "$detail"
+  elif [ "$c5" -gt 0 ] || [ "$c429" -gt 0 ]; then
+    warn "$detail"
+  else
+    ok "$detail"
+  fi
+}
+
+echo "== API リクエスト（直近24時間） =="
+check_api_errors "staging API" spatial-agent-studio.service
+check_api_errors "prod API" spatial-agent-studio-prod.service
 
 echo "== restore check / dependency audit =="
 check_state "staging restore check" "$STATE_DIR/verify-backup-staging.txt" 691200 warn

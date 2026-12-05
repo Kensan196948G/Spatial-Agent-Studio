@@ -6,6 +6,12 @@ import { accessRoleSummary, resolveAccessRoles } from './config';
 import { appendAudit, verifyAuditChain } from './audit';
 import { TASK_LABEL, buildRun } from './agent';
 import {
+  CURSOR_TIME_SQL,
+  encodeApprovalCursor,
+  parseApprovalCursor,
+  type ApprovalCursor,
+} from './approval-cursor';
+import {
   clearSessionCookie,
   createSession,
   destroySession,
@@ -50,15 +56,19 @@ import type {
 
 type Deps = { pool: Pool; config: AppConfig };
 
-const APPROVAL_SELECT = `
+const approvalSelect = (extraColumns = '') => `
   SELECT a.*, s.name AS site_name,
          u.name AS requested_by_name, u.role AS requested_by_role,
-         d.name AS decided_by_name
+         d.name AS decided_by_name${extraColumns}
     FROM approvals a
     JOIN sites s ON s.id = a.site_id
     JOIN users u ON u.id = a.requested_by
     LEFT JOIN users d ON d.id = a.decided_by
 `;
+
+const APPROVAL_SELECT = approvalSelect();
+/** 承認一覧の1ページの件数（上限）。 */
+const APPROVAL_PAGE_SIZE = 100;
 
 const REPORT_SELECT = `
   SELECT r.*, s.name AS site_name, u.name AS created_by_name
@@ -691,7 +701,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   // ---------- approvals ----------
   app.get('/api/approvals', { preHandler: guard }, async (req, reply) => {
-    const query = req.query as { status?: string };
+    const query = req.query as { status?: string; cursor?: unknown };
     const status = query.status ?? 'pending';
     if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
       return sendError(
@@ -701,14 +711,39 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         'status は pending/approved/rejected/all です。',
       );
     }
-    const result =
-      status === 'all'
-        ? await pool.query<ApprovalRow>(`${APPROVAL_SELECT} ORDER BY a.created_at DESC LIMIT 100`)
-        : await pool.query<ApprovalRow>(
-            `${APPROVAL_SELECT} WHERE a.status = $1 ORDER BY a.created_at DESC LIMIT 100`,
-            [status as ApprovalStatus],
-          );
-    return { approvals: result.rows.map(mapApproval) };
+    let cursor: ApprovalCursor | null = null;
+    if (query.cursor !== undefined) {
+      cursor = parseApprovalCursor(query.cursor);
+      if (!cursor) return sendError(reply, 400, 'INVALID_QUERY', 'cursor が不正です。');
+    }
+    const params: string[] = [];
+    const where: string[] = [];
+    if (status !== 'all') {
+      params.push(status as ApprovalStatus);
+      where.push(`a.status = $${params.length}`);
+    }
+    if (cursor) {
+      params.push(cursor.createdAt, cursor.id);
+      where.push(
+        `(a.created_at, a.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+      );
+    }
+    // 次ページの有無を知るため、上限より1件多く取る。
+    const result = await pool.query<ApprovalRow & { cursor_time: string }>(
+      `${approvalSelect(`, ${CURSOR_TIME_SQL} AS cursor_time`)}
+        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT ${APPROVAL_PAGE_SIZE + 1}`,
+      params,
+    );
+    const rows = result.rows.slice(0, APPROVAL_PAGE_SIZE);
+    const approvals = rows.map(mapApproval);
+    const last = rows[rows.length - 1];
+    if (result.rows.length <= APPROVAL_PAGE_SIZE || !last) return { approvals };
+    return {
+      approvals,
+      nextCursor: encodeApprovalCursor({ createdAt: last.cursor_time, id: last.id }),
+    };
   });
 
   app.get('/api/approvals/:id', { preHandler: guard }, async (req, reply) => {

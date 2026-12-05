@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
 
 async function login(page: Page) {
   await page.goto('/');
@@ -210,7 +210,7 @@ test('回帰A: サーバ未対応タスク（土量計算）はサーバに登�
 });
 
 type BridgeWindow = {
-  __SAS_BRIDGE__: { state: { approvals: Array<{ status: string }> } };
+  __SAS_BRIDGE__: { state: { approvals: Array<{ id: string; status: string }> } };
 };
 
 const pendingCount = (page: Page) =>
@@ -669,5 +669,258 @@ test('ホームのグラフは activity が無い応答では「未取得」と�
   await expect(page.locator('#donutLeg [data-task="asbuilt"] b')).toHaveText('—');
   await expect(page.locator('#donutLeg [data-task="safety"] b')).toHaveText('—');
   await expect(page.locator('#kpis')).toContainText('現場数');
+  expect(errors).toEqual([]);
+});
+
+/* ---- ホームのサンプル表示 ---- */
+
+test('ホームは模擬通知ではなく監査記録を表示し、サンプル部分を明示する', async ({ page }) => {
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
+  const feed = page.locator('#feed');
+  await expect(feed.locator('.fi[data-seq]').first()).toBeVisible();
+  await expect(page.locator('#pg-dash')).toContainText('最近の操作記録（監査ログ）');
+  await expect(page.locator('#pg-dash')).not.toContainText('LIVE（模擬）');
+  await expect(feed).not.toContainText('412枚');
+  // 原本の模擬通知が追記されても、監査記録の表示を保つ。
+  await page.evaluate(() => {
+    (window as unknown as { SAS: { emit: (t: string, d: unknown) => void } }).SAS.emit('notify', {
+      ic: 'bell',
+      c: '#fff',
+      title: 'テスト用の模擬通知',
+      body: '',
+    });
+  });
+  await expect(feed).not.toContainText('テスト用の模擬通知');
+  await expect(page.locator('#sites .sas-sample')).toHaveCount(5);
+  await expect(page.locator('#sites')).not.toContainText('アラート');
+  await expect(page.locator('#kpis')).toContainText('削減時間（仮係数の試算）');
+  await expect(page.locator('#roleCard')).toContainText('（模擬）');
+  // 監査ログ画面を持たないロールには、記録の内容を出さない。
+  await page.locator('#roleBtn').click();
+  await page.locator('#roleMenu .ritem[data-r="field"]').click();
+  await expect(feed).toContainText('このロールでは表示しません');
+  await expect(feed.locator('.fi')).toHaveCount(0);
+});
+
+/* ---- 停止・保留の直前の実際の競合と、状態を取得できない場合 ---- */
+
+/** 画面とは Cookie を共有しない別セッションの現場代理人。 */
+async function otherManager(baseURL: string | undefined) {
+  const api = await request.newContext({ baseURL, extraHTTPHeaders: ORIGIN });
+  const res = await api.post('/api/auth/login', {
+    data: { email: 'manager@example.com', password: 'SasManager!2026' },
+  });
+  expect(res.status()).toBe(200);
+  return api;
+}
+
+async function decideAs(api: APIRequestContext, id: string, decision: 'approve' | 'reject') {
+  const res = await api.post(`/api/approvals/${id}/decision`, { data: { decision } });
+  expect(res.status()).toBe(200);
+}
+
+/** モーダルがマウス操作を覆うため、停止ボタンはキーボードで操作する。 */
+async function pressStop(page: Page) {
+  await page.locator('#cStop').focus();
+  await page.keyboard.press('Enter');
+}
+
+const failReload = (page: Page) =>
+  page.route(
+    (url) => url.pathname === '/api/bootstrap',
+    (route) => route.abort(),
+  );
+const failStatus = (page: Page, id: string) =>
+  page.route(
+    (url) => url.pathname === `/api/approvals/${id}`,
+    (route) => route.abort(),
+  );
+
+for (const [name, act] of [
+  ['停止', pressStop],
+  ['保留', (page: Page) => page.locator('#apHold').click()],
+] as const) {
+  test(`${name}の直前に別セッションが却下した場合は、その結果を表示する`, async ({
+    page,
+    baseURL,
+  }) => {
+    const posts = trackApprovalPosts(page);
+    await login(page);
+    const id = await openAsbuiltApproval(page);
+    const other = await otherManager(baseURL);
+    await decideAs(other, id, 'reject');
+    await other.dispose();
+    await act(page);
+    await expect(page.locator('#toasts')).toContainText('他の利用者が却下済みです');
+    await expect(page.locator('#agState')).toContainText('待機中');
+    await expect(lastMessage(page)).toContainText('他の利用者が却下済みです');
+    await expect(lastMessage(page)).not.toContainText('承認待ちのまま');
+    await expect(page.locator('#toasts')).not.toContainText('承認待ちに残っています');
+    await expect(page.locator('#toasts')).not.toContainText('保留（承認待ちのまま）');
+    expect(posts.filter((path) => path.endsWith('/decision'))).toEqual([]);
+  });
+}
+
+test('保留時に再読込だけが失敗しても、依頼の状態が取れれば承認待ちと表示する', async ({ page }) => {
+  await login(page);
+  await openAsbuiltApproval(page);
+  await failReload(page);
+  await page.locator('#apHold').click();
+  await expect(page.locator('#toasts')).toContainText('最新の状態を再読込できませんでした');
+  await expect(page.locator('#toasts')).toContainText('承認依頼は承認待ちに残っています');
+  await expect(lastMessage(page)).toContainText('承認依頼は承認待ちのままです');
+});
+
+test('保留時に依頼の状態を取得できなければ、承認待ちのままと断定しない', async ({ page }) => {
+  await login(page);
+  const id = await openAsbuiltApproval(page);
+  await failStatus(page, id);
+  await page.locator('#apHold').click();
+  await expect(page.locator('#toasts')).toContainText(
+    '保留にしました。最新の状態を確認できません。承認画面で確認してください',
+  );
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('最新の状態を確認できません');
+  await expect(lastMessage(page)).not.toContainText('承認待ちのまま');
+  await expect(page.locator('#toasts')).not.toContainText('承認待ちに残っています');
+});
+
+test('停止時に再読込と状態取得が失敗した場合は、状態を確認できないと表示する', async ({ page }) => {
+  await login(page);
+  const id = await openAsbuiltApproval(page);
+  await failReload(page);
+  await failStatus(page, id);
+  await pressStop(page);
+  await expect(page.locator('#toasts')).toContainText(
+    '停止しました。最新の状態を確認できません。承認画面で確認してください',
+  );
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('最新の状態を確認できません');
+  await expect(page.locator('#toasts')).not.toContainText('保留（承認待ちのまま）');
+});
+
+test('判断済みの依頼で状態を取得できない場合は、結果を決めつけずに判断済みと表示する', async ({
+  page,
+  baseURL,
+}) => {
+  await login(page);
+  const id = await openAsbuiltApproval(page);
+  const other = await otherManager(baseURL);
+  await decideAs(other, id, 'reject');
+  await other.dispose();
+  await failReload(page);
+  await failStatus(page, id);
+  const response = page.waitForResponse('**/api/approvals/*/decision');
+  await page.locator('#apYes').click();
+  expect((await response).status()).toBe(409);
+  await expect(page.locator('#toasts')).toContainText('他の利用者が判断済みです');
+  await expect(page.locator('#agState')).toContainText('待機中');
+  await expect(lastMessage(page)).toContainText('他の利用者が判断済みです');
+  await expect(lastMessage(page)).not.toContainText('承認済み');
+  await expect(lastMessage(page)).not.toContainText('却下済み');
+  await expect(lastMessage(page)).not.toContainText('却下ではありません');
+});
+
+/* ---- 承認一覧の「さらに読み込む」（件数を増やすためファイルの最後に置く） ---- */
+
+const loadedIds = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as BridgeWindow).__SAS_BRIDGE__.state.approvals.map((a) => a.id),
+  );
+
+async function openApprovalsPage(page: Page) {
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
+  await page.locator('#nav .nb[data-pg="approvals"]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-page', 'approvals');
+}
+
+async function serverApprovals(api: APIRequestContext) {
+  type Item = { id: string; status: string };
+  const all: Item[] = [];
+  let cursor: string | undefined;
+  do {
+    const res = await api.get(`/api/approvals?status=all${cursor ? `&cursor=${cursor}` : ''}`);
+    expect(res.status()).toBe(200);
+    const body = (await res.json()) as { approvals: Item[]; nextCursor?: string };
+    all.push(...body.approvals);
+    cursor = body.nextCursor;
+  } while (cursor);
+  return all;
+}
+
+test('承認画面は100件を超える依頼を「さらに読み込む」で表示し、判断後も保つ', async ({
+  page,
+  baseURL,
+}) => {
+  const other = await otherManager(baseURL);
+  for (let i = 0; i < 101; i += 1) {
+    const res = await other.post('/api/sites/site-a/runs', { data: { task: 'asbuilt' } });
+    expect(res.status()).toBe(201);
+  }
+  const all = await serverApprovals(other);
+  const pending = all.filter((a) => a.status === 'pending').length;
+  expect(all.length).toBeGreaterThan(100);
+
+  await openApprovalsPage(page);
+  expect(await loadedIds(page)).toHaveLength(100);
+  await expect(page.locator('#apBadge')).toHaveText(String(pending));
+  await expect(page.locator('#sasApMore')).toContainText(`全体の承認待ち ${pending} 件`);
+  await page.locator('#sasApMoreBtn').click();
+  await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  expect(await loadedIds(page)).toEqual(all.map((a) => a.id));
+  await expect(page.locator('#apBadge')).toHaveText(String(pending));
+
+  // 2ページ目の依頼を判断しても、読み込んだ範囲は維持される。
+  const old = all.slice(100).find((a) => a.status === 'pending') ?? all[99];
+  await page.locator(`#apPend [data-dec="${old.id}"][data-ok="0"]`).click();
+  await expect(page.locator('#apHist')).toContainText(old.id);
+  expect(await loadedIds(page)).toHaveLength(all.length);
+  await expect(page.locator('#apBadge')).toHaveText(String(pending - 1));
+  await other.dispose();
+});
+
+test('nextCursor を返さない旧版APIでは「さらに読み込む」を出さずに表示する', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.route(
+    (url) => url.pathname === '/api/approvals',
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { nextCursor?: string };
+      delete body.nextCursor;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await openApprovalsPage(page);
+  await expect(page.locator('#apPend .apc').first()).toBeVisible();
+  await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  expect(await loadedIds(page)).toHaveLength(100);
+  expect(errors).toEqual([]);
+});
+
+test('読み込みの途中でAPIが旧版へ戻っても、重複せずに終端にする', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await openApprovalsPage(page);
+  await expect(page.locator('#sasApMoreBtn')).toBeVisible();
+  // 旧版は cursor を無視して先頭を返し、nextCursor を付けない。
+  await page.route(
+    (url) => url.pathname === '/api/approvals' && url.searchParams.has('cursor'),
+    async (route) => {
+      const url = new URL(route.request().url());
+      url.searchParams.delete('cursor');
+      const response = await route.fetch({ url: url.toString() });
+      const body = (await response.json()) as { nextCursor?: string };
+      delete body.nextCursor;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.locator('#sasApMoreBtn').click();
+  await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  const ids = await loadedIds(page);
+  expect(ids).toHaveLength(100);
+  expect(new Set(ids).size).toBe(100);
   expect(errors).toEqual([]);
 });
