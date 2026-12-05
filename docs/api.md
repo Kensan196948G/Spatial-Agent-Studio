@@ -33,6 +33,7 @@ POST /api/auth/login
 | 404 | `SITE_NOT_FOUND` / `APPROVAL_NOT_FOUND` | 対象なし |
 | 409 | `ALREADY_DECIDED` | 既に承認/却下済み |
 | 429 | `TOO_MANY_ATTEMPTS` | ログイン試行制限 |
+| 429 | `RATE_LIMITED` | リクエスト数の上限超過（`Retry-After` 付き） |
 | 500 | `INTERNAL_ERROR` | サーバ内部エラー |
 | 503 | （health） | DB不通 |
 
@@ -51,7 +52,7 @@ POST /api/auth/login
 
 | Method | Path | 認証 | 説明 |
 | :-- | :-- | :-- | :-- |
-| GET | `/api/health` | 不要 | `{ ok, db, version, aiMode }` |
+| GET | `/api/health` | 不要 | `{ ok, db, version, commit, time, aiMode }` |
 | GET | `/api/dashboard` | 必須 | 現場一覧・KPI・承認待ち・最近の監査 |
 | GET | `/api/sites` | 必須 | 現場セレクタ用の現場一覧 |
 | GET | `/api/sites/:id` | 必須 | 現場詳細（model / versions） |
@@ -129,6 +130,21 @@ POST /api/approvals/:id/decision
 }
 ```
 
+## health
+
+- `version` は `package.json`、`commit` はプロセス起動時の `git rev-parse --short HEAD`（取得できなければ `null`）。
+- `aiMode` はAIプロバイダ設定から決まる（キー未設定は `demo-deterministic`、実LLM接続時は `live-llm`）。
+- DB不通の 503 は `{ ok: false, db: "down", version, commit }`。
+
+## レート制限
+
+- 接続元IPごとの固定窓（1分）。プロセス内メモリで保持し、再起動で消える。
+- `/api/*`：`SAS_RATE_LIMIT_API_PER_MINUTE`（既定 1200）。`/api/health` と `OPTIONS` は対象外。
+- `/api/auth/*`：別枠で `SAS_RATE_LIMIT_AUTH_PER_MINUTE`（既定 120）。
+- 超過時は `429 { error: { code: "RATE_LIMITED", ... } }` と `Retry-After`（秒）。監査ログには記録しない。
+- 接続元IPは、ソケットがループバック（cloudflared）の場合のみ `X-Forwarded-For` の末尾1件を採用する。
+- `scripts/load-test.mjs` は既定の上限を超え得る。負荷試験の際は対象環境の上限を一時的に引き上げる。
+
 ## CORS / セキュリティヘッダー
 
 - 許可Origin：`APP_ORIGIN`、`CORS_ORIGINS`（カンマ区切り）、localhost:5174/7440。
@@ -137,3 +153,4 @@ POST /api/approvals/:id/decision
 - `credentials: true`、許可ヘッダー `content-type, authorization`。
 - すべてのAPI応答に `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`。
 - `NODE_ENV=production` では HSTS と CSP を付与。
+- `/api/*` の応答は `Cache-Control: no-store`（静的配信は対象外）。

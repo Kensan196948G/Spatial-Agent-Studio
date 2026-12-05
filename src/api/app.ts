@@ -7,6 +7,7 @@ import type { AppConfig } from './config';
 import { createPool } from './db';
 import { registerRoutes } from './routes';
 import { isAllowedOriginValue } from './auth';
+import { registerRateLimit, requestPath, trustLoopbackHop } from './rate-limit';
 
 export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   const app = Fastify({
@@ -25,7 +26,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
               censor: '[REDACTED]',
             },
           },
-    trustProxy: true,
+    trustProxy: trustLoopbackHop,
     bodyLimit: 1024 * 1024,
   });
 
@@ -54,12 +55,16 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
     maxAge: 600,
   });
 
+  registerRateLimit(app, config.rateLimit);
+
   const pool = createPool(config.databaseUrl);
   app.addHook('onClose', async () => {
     await pool.end();
   });
 
-  app.addHook('onSend', async (_req, reply, payload) => {
+  app.addHook('onSend', async (req, reply, payload) => {
+    // API応答は利用者ごとの内容を含むため、共有・ブラウザのキャッシュに残さない（静的配信は対象外）。
+    if (requestPath(req).startsWith('/api/')) reply.header('Cache-Control', 'no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'same-origin');
     reply.header('X-Frame-Options', 'DENY');

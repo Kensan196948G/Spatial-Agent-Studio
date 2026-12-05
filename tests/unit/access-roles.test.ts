@@ -36,6 +36,7 @@ function baseConfig(over: Partial<Config> = {}): AppConfig {
     requireOriginAuth: false,
     accessEmailLogin: true,
     requireAccessJwt: false,
+    rateLimit: { apiPerMinute: 1200, authPerMinute: 120 },
     ...over,
   };
 }

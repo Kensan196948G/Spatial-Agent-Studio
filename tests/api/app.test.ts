@@ -4,6 +4,7 @@ import { Client } from 'pg';
 import { buildApp } from '../../src/api/app';
 import { loadConfig } from '../../src/api/config';
 import { appendAudit, verifyAuditChain } from '../../src/api/audit';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -64,6 +65,103 @@ describe('Spatial Agent Studio API', () => {
     expect(body.ok).toBe(true);
     expect(body.db).toBe('up');
     expect(body.aiMode).toBe('demo-deterministic');
+    expect(body.version).toBe('0.1.0');
+    expect(body.commit).toBe(
+      execFileSync('git', ['rev-parse', '--short', 'HEAD']).toString().trim(),
+    );
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('marks every API response as no-store, including errors', async () => {
+    for (const url of ['/api/bootstrap', '/api/no-such-endpoint']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
+  });
+
+  describe('rate limiting', () => {
+    let limited: FastifyInstance;
+    const origin = 'https://spatial-agent-studio-preview.pages.dev';
+    beforeAll(async () => {
+      limited = await buildApp({ ...config, rateLimit: { apiPerMinute: 3, authPerMinute: 2 } });
+      await limited.ready();
+    });
+    afterAll(async () => {
+      await limited.close();
+    });
+
+    const get = (url: string, remoteAddress: string, forwardedFor?: string) =>
+      limited.inject({
+        method: 'GET',
+        url,
+        remoteAddress,
+        headers: { origin, ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}) },
+      });
+
+    it('returns 429 with Retry-After, keyed by the hop the loopback proxy appended', async () => {
+      for (let i = 0; i < 3; i += 1) {
+        const res = await get('/api/dashboard', '127.0.0.1', `198.51.100.${i}, 203.0.113.9`);
+        expect(res.statusCode).toBe(401);
+      }
+      const blocked = await get('/api/dashboard', '127.0.0.1', '198.51.100.99, 203.0.113.9');
+      expect(blocked.statusCode).toBe(429);
+      expect(blocked.json().error.code).toBe('RATE_LIMITED');
+      expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+      expect(blocked.headers['cache-control']).toBe('no-store');
+      expect(blocked.headers['access-control-allow-origin']).toBe(origin);
+
+      // 別の実クライアントは巻き添えにならない。
+      expect((await get('/api/dashboard', '127.0.0.1', '203.0.113.10')).statusCode).toBe(401);
+      // health と preflight は対象外。
+      expect((await get('/api/health', '127.0.0.1', '203.0.113.9')).statusCode).toBe(200);
+      const preflight = await limited.inject({
+        method: 'OPTIONS',
+        url: '/api/dashboard',
+        remoteAddress: '127.0.0.1',
+        headers: {
+          origin,
+          'access-control-request-method': 'GET',
+          'x-forwarded-for': '203.0.113.9',
+        },
+      });
+      expect(preflight.statusCode).toBe(204);
+      // パーセントエンコードしても同じ枠で数える。
+      expect((await get('/api/%64ashboard', '127.0.0.1', '203.0.113.9')).statusCode).toBe(429);
+    });
+
+    it('ignores X-Forwarded-For from a non-loopback socket', async () => {
+      for (let i = 0; i < 3; i += 1) {
+        await get('/api/dashboard', '192.0.2.50', `198.51.100.${i}`);
+      }
+      expect((await get('/api/dashboard', '192.0.2.50', '198.51.100.200')).statusCode).toBe(429);
+    });
+
+    it('applies a stricter separate limit to /api/auth/* without writing audit rows', async () => {
+      const client = new Client({ connectionString: TEST_DB });
+      await client.connect();
+      const count = async () =>
+        (await client.query<{ n: number }>('SELECT count(*)::int AS n FROM audit_events')).rows[0]!
+          .n;
+      try {
+        for (let i = 0; i < 2; i += 1) {
+          expect((await get('/api/auth/me', '192.0.2.60')).statusCode).toBe(401);
+        }
+        const before = await count();
+        const blocked = await limited.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '192.0.2.60',
+          payload: { email: 'manager@example.com', password: 'wrong' },
+        });
+        expect(blocked.statusCode).toBe(429);
+        expect(blocked.json().error.code).toBe('RATE_LIMITED');
+        expect(await count()).toBe(before);
+        // 一般APIの枠は別。
+        expect((await get('/api/dashboard', '192.0.2.60')).statusCode).toBe(401);
+      } finally {
+        await client.end();
+      }
+    });
   });
 
   it('accepts bearer-token auth and CORS preflight for Cloudflare Pages', async () => {
@@ -639,6 +737,10 @@ describe('Spatial Agent Studio API', () => {
       expect(res.json()).toEqual({
         error: { code: 'BAD_REQUEST', message: 'リクエストが不正です。' },
       });
+      expect(res.headers['cache-control']).toBe('no-store');
+      const page = await served.inject({ method: 'GET', url: '/index.html' });
+      expect(page.statusCode).toBe(200);
+      expect(page.headers['cache-control']).not.toBe('no-store');
     } finally {
       await served.close();
       rmSync(staticDir, { recursive: true, force: true });

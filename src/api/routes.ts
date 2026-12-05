@@ -18,7 +18,9 @@ import {
 import { verifyPassword } from './password';
 import { AccessJwtError, verifyAccessJwt } from './access-jwt';
 import { AiGateway, AiPolicyError } from './ai/gateway';
-import { createAiProvider } from './ai/provider';
+import { aiModeOf, createAiProvider } from './ai/provider';
+import { getBuildInfo } from './build-info';
+import { FixedWindowStore } from './rate-limit';
 import {
   mapApproval,
   mapAudit,
@@ -147,7 +149,6 @@ const decisionSchema = z.object({
     .optional(),
 });
 
-const loginAttempts = new Map<string, { count: number; firstAt: number }>();
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 
@@ -156,25 +157,6 @@ const startedAt = new Date();
 
 function attemptKey(req: FastifyRequest, email: string): string {
   return `${req.ip}|${email.toLowerCase()}`;
-}
-
-function tooManyAttempts(key: string): boolean {
-  const rec = loginAttempts.get(key);
-  if (!rec) return false;
-  if (Date.now() - rec.firstAt > LOGIN_WINDOW_MS) {
-    loginAttempts.delete(key);
-    return false;
-  }
-  return rec.count >= LOGIN_MAX_ATTEMPTS;
-}
-
-function recordFailure(key: string): void {
-  const rec = loginAttempts.get(key);
-  if (!rec || Date.now() - rec.firstAt > LOGIN_WINDOW_MS) {
-    loginAttempts.set(key, { count: 1, firstAt: Date.now() });
-    return;
-  }
-  rec.count += 1;
 }
 
 async function buildDashboard(pool: Pool): Promise<Dashboard> {
@@ -274,6 +256,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   // 実AI（LLM）はゲートウェイ経由。キー未設定なら demo プロバイダで動作する。
   const aiGateway = new AiGateway(createAiProvider(config.ai), config.ai);
 
+  // ログイン失敗回数（IP＋メール単位）。キー数は有界。
+  const loginAttempts = new FixedWindowStore(LOGIN_WINDOW_MS);
+  const build = getBuildInfo();
+  const aiMode = aiModeOf(config.ai);
+
   // ---------- health ----------
   app.get('/api/health', async (_req, reply) => {
     try {
@@ -281,12 +268,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       return {
         ok: true,
         db: 'up',
-        version: '0.1.0',
+        ...build,
         time: new Date().toISOString(),
-        aiMode: 'demo-deterministic',
+        aiMode,
       };
     } catch {
-      return reply.code(503).send({ ok: false, db: 'down', version: '0.1.0' });
+      return reply.code(503).send({ ok: false, db: 'down', ...build });
     }
   });
 
@@ -319,7 +306,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       );
     }
     const key = attemptKey(req, email);
-    if (tooManyAttempts(key)) {
+    if ((loginAttempts.get(key)?.count ?? 0) >= LOGIN_MAX_ATTEMPTS) {
       await audit(pool, 'SYSTEM', 'LOGIN_THROTTLED', `試行回数超過: ${email}`);
       return sendError(
         reply,
@@ -340,7 +327,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     ]);
     const row = result.rows[0];
     if (!row || !verifyPassword(password, row.password_hash)) {
-      recordFailure(key);
+      loginAttempts.hit(key);
       await audit(pool, 'SYSTEM', 'LOGIN_FAILED', `認証失敗: ${email.toLowerCase()}`);
       return sendError(
         reply,
@@ -912,9 +899,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const verify = await verifyAuditChain(client);
       const row = counts.rows[0]!;
       return {
-        version: '0.1.0',
+        version: build.version,
         nodeEnv: config.nodeEnv,
-        aiMode: 'demo-deterministic',
+        aiMode,
         startedAt: startedAt.toISOString(),
         uptimeSec: Math.round(process.uptime()),
         session: { ttlHours: config.sessionTtlHours, cookieSecure: config.cookieSecure },

@@ -96,6 +96,10 @@ for _ in $(seq 1 30); do
 done
 [[ "$HEALTH" == *'"ok":true'* ]] || die "health が回復しません"
 log "health: $HEALTH"
+# 応答したプロセスが対象 commit を読み込んでいることを確認する（再起動漏れ・別プロセスの検出）。
+SHORT="$(git rev-parse --short "$SHA")"
+[[ "$HEALTH" == *"\"commit\":\"${SHORT}\""* ]] || die "health の commit が ${SHORT} と一致しません"
+log "稼働 commit: $SHORT"
 
 VERIFY="$(DATABASE_URL="postgresql:///${DB}?host=/var/run/postgresql" pnpm run --silent db:verify)" \
   || die "監査ハッシュ連鎖の検証に失敗しました"
@@ -103,7 +107,6 @@ VERIFY="$(DATABASE_URL="postgresql:///${DB}?host=/var/run/postgresql" pnpm run -
 log "監査ハッシュ連鎖: OK"
 
 if [ "$STAGE" = "prod" ]; then
-  SHORT="$(git rev-parse --short HEAD)"
   PAGE="$(curl -fsS --max-time 5 "http://127.0.0.1:${PORT}/")"
   [[ "$PAGE" == *"sas-commit\" content=\"${SHORT}\""* ]] || die "配信中のUIの sas-commit が ${SHORT} と一致しません"
   log "配信UI commit: $SHORT"

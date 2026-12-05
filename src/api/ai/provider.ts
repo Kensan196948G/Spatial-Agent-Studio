@@ -64,6 +64,11 @@ export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
   };
 }
 
+/** health などに出す稼働モード。モデル名は env で変えられるため、プロバイダ種別から導く。 */
+export function aiModeOf(config: Pick<AiConfig, 'kind'>): 'demo-deterministic' | 'live-llm' {
+  return config.kind === 'openai' ? 'live-llm' : 'demo-deterministic';
+}
+
 function clampInt(raw: string | undefined, min: number, max: number, fallback: number): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
