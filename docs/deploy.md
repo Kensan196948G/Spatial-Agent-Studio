@@ -124,6 +124,12 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 scripts/ops-status.sh   # 読み取り専用。timer の直近結果・次回実行・各状態ファイルを一覧。失敗があれば非0
 ```
 
+- API リクエスト：Staging と本番の unit の直近24時間の journal から、総数・4xx（429 を含む）・429・5xx の件数と
+  5xx 率だけを表示します（`jq` が必要。URL・IP・本文は出しません）。5xx 率の分母と分子は `/api/health` を除きます。
+  `NG` は health 以外の 5xx が10件以上かつ5%以上、`WARN` は 5xx か 429 が1件以上、または完了ログが無い場合です。
+- バックアップの書きかけ：更新から60分を超えた `*.dump.partial` があれば `WARN` で表示します。削除は同じDBの
+  次回の `scripts/backup-db.sh` が行います（その版を実行する checkout へ反映した後から）。
+
 | timer | 内容 | 実行元 |
 | :-- | :-- | :-- |
 | `…-verify-backup.timer` / `…-verify-backup-prod.timer` | 週次の復元確認 | Staging 専用 clone / メイン checkout |
@@ -201,6 +207,55 @@ scripts/release.sh prod <commit>
 
 ---
 
+## 2.8.1 Staging の切り戻し訓練
+
+本番には触れません。DB migration は追加のみのため戻しません。訓練中は Staging の定期ジョブ（health・backup など）も
+戻した版のスクリプトで動くため、timer の時刻を避け、終わったら必ず元の版へ戻します。
+
+1. 前提を控える。`NEW` は戻し先へ復帰する版（直近に成功した Staging の SHA）、`OLD` は一つ前の main の SHA です。
+
+   ```bash
+   cat ~/.local/state/spatial-agent-studio/release/staging.sha   # NEW
+   curl -s http://127.0.0.1:7450/api/health                      # commit が NEW の短縮 SHA
+   ```
+
+   `release.sh` の実行後であれば、冒頭の `stage=staging target=… rollback=<SHA>` の `rollback` が `OLD` です。
+   完了時と失敗時には、次の形の切り戻しコマンドが表示されます。表示された場合はそれを使います。
+
+2. 切り戻す（開始時刻を記録する）。
+
+   ```bash
+   STAGING_DIR="$HOME/.local/share/spatial-agent-studio/staging-app"
+   OLD=<一つ前の SHA>
+   git -C "$STAGING_DIR" checkout --detach "$OLD" && (cd "$STAGING_DIR" && pnpm install --frozen-lockfile --prod=false) \
+     && systemctl --user restart spatial-agent-studio.service
+   ```
+
+3. 確認する（health が返るまで数秒かかります）。
+
+   ```bash
+   curl -s http://127.0.0.1:7450/api/health   # "ok":true で、commit が OLD の短縮 SHA
+   (cd "$STAGING_DIR" && DATABASE_URL='postgresql:///spatial_agent_studio_preview?host=/var/run/postgresql' \
+     pnpm run --silent db:verify)             # "ok": true
+   journalctl --user -u spatial-agent-studio.service -n 30 --no-pager
+   ```
+
+4. 元の版へ戻す（省略しない）。`NEW` を含み、現行の `release.sh` がある worktree から実行します。
+
+   ```bash
+   scripts/release.sh staging <NEW>
+   curl -s http://127.0.0.1:7450/api/health   # commit が NEW の短縮 SHA
+   ```
+
+5. 実施日、`NEW` / `OLD`、所要時間、結果を `docs/progress/progress.md` に記録します。
+
+> **注意**：手動の切り戻しは `staging.sha` を更新しません。戻したままにすると、`release.sh prod <NEW>` が
+> 「Staging 確認済み」と判定し、次の `release.sh staging` の切り戻し先も `NEW` のままになります。
+> 訓練ではなく実際の障害で戻した場合は、原因が解消するまで `NEW` を本番へ出さず、次の `release.sh staging` では
+> `PREVIOUS=<OLD>` を指定してください。
+
+---
+
 ## 2.9 ロール割当（Accessのメール → アプリ内ロール）
 
 - 実体：`~/.config/spatial-agent-studio/access-roles.txt`（0600・git管理外）
@@ -221,6 +276,82 @@ scripts/release.sh prod <commit>
 | EMAIL_1（現場担当者） | field |
 | EMAIL_3（現場代理人・所長／本社／IT・DX） | agent, hq, it |
 | EMAIL_4（本社／IT・DX） | hq, it（アドレス判明後に追記） |
+
+---
+
+## 2.10 API unit の権限制限（導入と切り戻し）
+
+対象は `spatial-agent-studio.service`（Staging）と `spatial-agent-studio-prod.service`（本番）です。cloudflared の unit は
+変更しません。サービスの再起動を伴うため、本番は Staging の確認を終えてから実施します。
+
+| 指定 | 内容 |
+| :-- | :-- |
+| `NoNewPrivileges=yes` | setuid などによる権限昇格を禁止 |
+| `UMask=0077` | API プロセスと子プロセスが作るファイルを所有者のみにする |
+| `LockPersonality=yes` | 実行ドメインの変更を禁止 |
+| `RestrictSUIDSGID=yes` | SUID / SGID ビットの付与を禁止 |
+| `RestrictRealtime=yes` | リアルタイムスケジューリングを禁止 |
+| `SystemCallArchitectures=native` | ネイティブ以外のシステムコール ABI を禁止 |
+
+`MemoryDenyWriteExecute`（V8 の JIT が動かない）、`ProtectHome`（checkout がホーム配下）は使いません。
+`PrivateTmp` / `ProtectSystem` / `ProtectKernel*` は今回は入れていません。
+`dist/web` と `node_modules` は `release.sh` を実行するシェルが作るため、unit の `UMask` の影響を受けません。
+
+### 導入（Staging → スモーク → 本番）
+
+リポジトリの該当 commit を持つ checkout で実行します。
+
+```bash
+UNIT_DIR="$HOME/.config/systemd/user"
+SAVE="$HOME/.local/state/spatial-agent-studio/unit-backup/$(date +%Y%m%dT%H%M%S)"
+mkdir -p "$SAVE"
+cp -p "$UNIT_DIR"/spatial-agent-studio.service "$UNIT_DIR"/spatial-agent-studio-prod.service "$SAVE"/
+echo "$SAVE"   # 切り戻しで使うので控える
+
+# 導入済みと repo の差分を確認する。権限制限とコメント以外の差分（手修正など）があれば、上書きせずに先に解消する。
+diff -u "$UNIT_DIR"/spatial-agent-studio.service      deploy/systemd/spatial-agent-studio.service
+diff -u "$UNIT_DIR"/spatial-agent-studio-prod.service deploy/systemd/spatial-agent-studio-prod.service
+
+# 1) Staging
+cp deploy/systemd/spatial-agent-studio.service "$UNIT_DIR"/
+systemctl --user daemon-reload
+systemctl --user restart spatial-agent-studio.service
+```
+
+Staging のスモーク（すべて満たしてから本番へ進みます）：
+
+```bash
+systemctl --user is-active spatial-agent-studio.service
+curl -s http://127.0.0.1:7450/api/health   # "ok":true / "db":"up" / commit が稼働版（"unknown" でない）
+PID=$(systemctl --user show -p MainPID --value spatial-agent-studio.service)
+for p in $PID $(pgrep -P "$PID"); do grep -E '^(Umask|NoNewPrivs|Seccomp):' /proc/$p/status; done
+# Umask 0077 / NoNewPrivs 1 / Seccomp 2
+journalctl --user -u spatial-agent-studio.service -n 30 --no-pager   # 起動エラーや EPERM が無いこと
+```
+
+あわせて §4 の「WebUIの主要フロー」（ログイン・承認・監査ログ）を確認します。
+
+```bash
+# 2) 本番
+cp deploy/systemd/spatial-agent-studio-prod.service "$UNIT_DIR"/
+systemctl --user daemon-reload
+systemctl --user restart spatial-agent-studio-prod.service
+```
+
+本番も同じ確認を `spatial-agent-studio-prod.service` と port 7460 で行い、Access 経由でログインと画面表示を確認します。
+
+### 切り戻し
+
+退避した unit を書き戻します（本番だけ・Staging だけでも可）。
+
+```bash
+SAVE=<控えた退避先>
+UNIT=spatial-agent-studio-prod.service   # または spatial-agent-studio.service
+cp -p "$SAVE/$UNIT" "$HOME/.config/systemd/user/$UNIT"
+systemctl --user daemon-reload
+systemctl --user restart "$UNIT"
+curl -s http://127.0.0.1:7460/api/health   # Staging は 7450
+```
 
 ---
 
