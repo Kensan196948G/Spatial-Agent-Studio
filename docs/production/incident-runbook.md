@@ -1,7 +1,7 @@
 # インシデント対応手順（本番）
 
 最終更新：2026-11-20
-対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／`https://sas-api-prod.mirai-dx-platform.com`（API予定）／`spatial-agent-studio.pages.dev`
+対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／API は同一オリジン `/api/*`（`127.0.0.1:7460`）／`spatial-agent-studio.pages.dev`
 
 > サービス操作（systemd）は**人間が実行**する。AIは手順・検証コマンド・証跡収集を担当する。
 
@@ -64,12 +64,15 @@ npx wrangler pages deploy <前の配備ディレクトリ> --project-name spatia
 # もしくはダッシュボードで該当デプロイを「Rollback」
 ```
 
-**API（コード）**：直前の正常コミットへ戻して再起動。
+**API（コード）**：`scripts/release.sh` が表示した切り戻しコマンドを実行します（[deploy.md §2.8](../deploy.md)）。
+`git checkout <commit>` は detached HEAD になるため使いません。手動の場合は次のとおりです。
 
 ```bash
-git log --oneline -5
-git checkout <正常コミット>
-systemctl --user restart spatial-agent-studio.service
+cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+git reset --keep <直前の正常な main の commit>
+env -u NODE_ENV pnpm install --frozen-lockfile --prod=false
+systemctl --user restart spatial-agent-studio-prod.service spatial-agent-studio.service
+curl -s http://127.0.0.1:7460/api/health
 ```
 
 **DB**：直近バックアップから復元（破壊的操作のため**人の判断**）。
