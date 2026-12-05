@@ -809,6 +809,105 @@ describe('Spatial Agent Studio API', () => {
     expect(huge.statusCode).toBe(413);
   });
 
+  describe('approval list pagination', () => {
+    type Page = { approvals: Array<{ id: string; status: string }>; nextCursor?: string };
+    const client = new Client({ connectionString: TEST_DB });
+    const inserted: string[] = [];
+    let cookie: string;
+
+    beforeAll(async () => {
+      cookie = await login('manager@example.com', 'SasManager!2026');
+      const run = await app.inject({
+        method: 'POST',
+        url: '/api/sites/site-a/runs',
+        headers: auth(cookie),
+        payload: { task: 'asbuilt' },
+      });
+      expect(run.statusCode).toBe(201);
+      await client.connect();
+      // 230件を追加する。5件ずつ同時刻にし、時刻の差は 1µs にして
+      // ミリ秒への丸めが起きると抜けや重複が出る並びを作る。
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO approvals
+           (run_id, site_id, title, summary, risk, task, verdict, verdict_tone, metrics, findings,
+            requested_by, created_at)
+         SELECT run_id, site_id, title, summary, risk, task, verdict, verdict_tone, metrics,
+                findings, requested_by,
+                date_trunc('second', now()) - interval '1 minute' + ((n / 5) * interval '1 microsecond')
+           FROM (SELECT * FROM approvals WHERE id = $1) AS source,
+                generate_series(0, 229) AS n
+         RETURNING id`,
+        [run.json().run.approval.id],
+      );
+      inserted.push(...result.rows.map((row) => row.id));
+    });
+
+    afterAll(async () => {
+      await client.query('DELETE FROM approvals WHERE id = ANY($1::uuid[])', [inserted]);
+      await client.end();
+    });
+
+    const get = (query: string) =>
+      app.inject({ method: 'GET', url: `/api/approvals${query}`, headers: auth(cookie) });
+
+    it.each(['all', 'pending'])(
+      'walks every %s approval exactly once in (created_at, id) order, 100 per page',
+      async (status) => {
+        const expected = await client.query<{ id: string }>(
+          `SELECT id FROM approvals
+            WHERE $1 = 'all' OR status = $1
+            ORDER BY created_at DESC, id DESC`,
+          [status],
+        );
+        const seen: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const res = await get(`?status=${status}${cursor ? `&cursor=${cursor}` : ''}`);
+          expect(res.statusCode).toBe(200);
+          const body = res.json() as Page;
+          expect(body.approvals.length).toBeLessThanOrEqual(100);
+          seen.push(...body.approvals.map((a) => a.id));
+          cursor = body.nextCursor;
+          expect(seen.length).toBeLessThanOrEqual(expected.rows.length);
+        } while (cursor);
+        expect(expected.rows.length).toBeGreaterThan(200);
+        expect(seen).toEqual(expected.rows.map((row) => row.id));
+      },
+    );
+
+    it('omits nextCursor when there is no further page', async () => {
+      const body = (await get('?status=rejected')).json() as Page;
+      expect(body.approvals.length).toBeLessThan(100);
+      expect(Object.keys(body)).toEqual(['approvals']);
+    });
+
+    it('rejects malformed cursors with 400', async () => {
+      const encode = (text: string) => Buffer.from(text).toString('base64url');
+      const id = '00000000-0000-4000-8000-000000000000';
+      const valid = encode(`2026-01-01T00:00:00.000000Z|${id}`);
+      expect((await get(`?cursor=${valid}`)).statusCode).toBe(200);
+      const bad = [
+        '',
+        'not*base64',
+        'a'.repeat(201),
+        encode('garbage'),
+        encode(`2026-01-01T00:00:00.000Z|${id}`),
+        encode(`2026-02-30T00:00:00.000000Z|${id}`),
+        encode(`2026-01-01T24:00:00.000000Z|${id}`),
+        encode(`2026-13-01T00:00:00.000000Z|${id}`),
+        encode(`0000-01-01T00:00:00.000000Z|${id}`),
+        encode('2026-01-01T00:00:00.000000Z|not-a-uuid'),
+        encode(`2026-01-01T00:00:00.000000Z|${id}'; DROP TABLE approvals;--`),
+        `${valid}&cursor=${valid}`,
+      ];
+      for (const cursor of bad) {
+        const res = await get(`?cursor=${cursor}`);
+        expect(res.statusCode, cursor).toBe(400);
+        expect(res.json().error.code).toBe('INVALID_QUERY');
+      }
+    });
+  });
+
   it('applies the error handler when the static UI is served, as in production', async () => {
     const staticDir = mkdtempSync(path.join(tmpdir(), 'sas-static-'));
     writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html>');

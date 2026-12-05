@@ -23,5 +23,5 @@
       "@web/*": ["src/web/*"]
     }
   },
-  "include": ["src", "scripts", "tests", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "eslint.config.js"]
+  "include": ["src", "scripts", "tests", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.smoke.config.ts", "eslint.config.js"]
 }

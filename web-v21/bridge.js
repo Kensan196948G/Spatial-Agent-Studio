@@ -28,6 +28,9 @@
     user: null,
     sites: [],
     approvals: [],
+    approvalsCursor: null,
+    approvalPages: 1,
+    approvalsLoading: false,
     reports: [],
     audit: [],
     verify: null,
@@ -256,7 +259,7 @@
             : TYPE_BY_INDEX[i] || 'emb',
       prog: Math.round((s.progress || 0) * 100),
       last: s.versionDate ? s.versionDate.slice(5).replace('-', '/') : '—',
-      ai: s.pendingApprovals ? `承認待ち ${s.pendingApprovals}` : '最新',
+      ai: s.pendingApprovals ? `承認待ち ${s.pendingApprovals}` : '承認待ちなし',
       al: s.pendingApprovals || 0,
       c: SITE_COLORS[s.status] || '#38e1ff',
       live: true,
@@ -427,8 +430,15 @@
     };
   }
 
+  const loadedPending = () => state.approvals.filter((a) => a.status === 'pending').length;
+  // 一覧はページ単位で読むため、全体の承認待ち件数はサーバの集計を使う。
+  const pendingTotal = () => {
+    const n = state.dashboard && state.dashboard.kpis && state.dashboard.kpis.pendingApprovals;
+    return Number.isFinite(n) ? Math.max(n, loadedPending()) : loadedPending();
+  };
+
   function updateBadge() {
-    const n = state.approvals.filter((a) => a.status === 'pending').length;
+    const n = pendingTotal();
     const b = $('#apBadge');
     if (b) {
       b.textContent = String(n);
@@ -791,7 +801,7 @@
             <dt>承認</dt><dd>${Number(counts.approvals) || 0}</dd>
             <dt>レポート</dt><dd>${Number(counts.reports) || 0}</dd>
             <dt>監査イベント</dt><dd>${Number(counts.auditEvents) || 0}</dd>
-            <dt>承認待ち</dt><dd>${state.approvals.filter((a) => a.status === 'pending').length}</dd>
+            <dt>承認待ち</dt><dd>${pendingTotal()}</dd>
             <dt>選択中の現場</dt><dd>${esc((state.dashboard && state.dashboard.sites && (state.dashboard.sites.find((s) => s.id === state.selectedSiteId) || {}).name) || '—')}</dd>
           </dl>
         </div>
@@ -924,6 +934,102 @@
     },
   };
 
+  /* ---------------- approval list paging ---------------- */
+
+  // nextCursor を返さない旧版APIでは null になり、「さらに読み込む」を出さない。
+  const nextCursorOf = (res) =>
+    res && typeof res.nextCursor === 'string' && res.nextCursor ? res.nextCursor : null;
+  const fetchApprovalPage = (cursor) =>
+    api(`/approvals?status=all${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+  const mergeApprovals = (list, more) => {
+    const seen = new Set(list.map((a) => a.id));
+    return list.concat(more.filter((a) => !seen.has(a.id)));
+  };
+
+  /** 先頭から、利用者がこれまでに読み込んだページ数だけ取り直す。 */
+  async function loadApprovals() {
+    const first = await fetchApprovalPage();
+    let list = first.approvals || [];
+    let cursor = nextCursorOf(first);
+    for (let page = 1; cursor && page < state.approvalPages; page += 1) {
+      try {
+        const res = await fetchApprovalPage(cursor);
+        list = mergeApprovals(list, res.approvals || []);
+        cursor = nextCursorOf(res);
+      } catch {
+        break; // 取れた分を表示し、続きは「さらに読み込む」で取り直せる。
+      }
+    }
+    return { list, cursor };
+  }
+
+  async function loadMoreApprovals() {
+    const cursor = state.approvalsCursor;
+    if (!cursor || state.approvalsLoading) return;
+    state.approvalsLoading = true;
+    renderApprovalPaging();
+    try {
+      const res = await fetchApprovalPage(cursor);
+      // 読み込み中に一覧を取り直して区切りが変わった場合は、古い続きを混ぜない。
+      if (state.approvalsCursor === cursor) {
+        state.approvals = mergeApprovals(state.approvals, res.approvals || []);
+        state.approvalsCursor = nextCursorOf(res);
+        state.approvalPages += 1;
+        applyApprovals(state.approvals);
+      }
+    } catch (err) {
+      A.toast(`続きを読み込めませんでした：${esc(err.message || '')}`, 'alert', '#ffb547', 5000);
+    } finally {
+      state.approvalsLoading = false;
+      if (A.getPage() === 'approvals') A.P.approvals.refresh();
+    }
+  }
+
+  function renderApprovalPaging() {
+    const page = $('#pg-approvals');
+    if (!page || !$('#apPend')) return;
+    let box = $('#sasApMore');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'sasApMore';
+      box.className = 'mt';
+      box.style.cssText =
+        'gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:11px;color:var(--tx3)';
+      page.appendChild(box);
+    }
+    const shown = loadedPending();
+    const total = pendingTotal();
+    const partial = Boolean(state.approvalsCursor) || total > shown;
+    box.style.display = partial ? 'flex' : 'none';
+    const button = state.approvalsCursor
+      ? `<button type="button" class="mini" id="sasApMoreBtn"${state.approvalsLoading ? ' disabled' : ''}>${ic('list')}さらに読み込む</button>`
+      : '';
+    box.innerHTML = partial
+      ? `<span>読み込み済み ${state.approvals.length} 件（承認待ち ${shown} 件／全体の承認待ち ${total} 件）</span>${button}`
+      : '';
+    const more = $('#sasApMoreBtn');
+    if (more) more.addEventListener('click', loadMoreApprovals);
+    const history = $('#apHist tbody');
+    if (history && !history.children.length && state.approvalsCursor) {
+      history.innerHTML =
+        '<tr><td colspan="6" style="color:var(--tx3)">読み込んだ範囲には承認履歴がありません（「さらに読み込む」で古い依頼を表示します）</td></tr>';
+    }
+    const empty = $('#apPend .empty');
+    if (empty && total > 0) {
+      empty.textContent = `読み込んだ範囲には承認待ちがありません（全体の承認待ち ${total} 件）`;
+    }
+  }
+
+  function pageApprovals() {
+    const page = A.P.approvals;
+    const refresh = page.refresh;
+    page.refresh = () => {
+      refresh.call(page);
+      updateBadge(); // 原本は読み込み済みの件数でバッジを上書きする
+      renderApprovalPaging();
+    };
+  }
+
   /* ---------------- dashboard / site selection ---------------- */
 
   function renderKpis() {
@@ -937,7 +1043,7 @@
       ['spark', '#3ee07f', 'AI下書き（7日）', k.draftsThisWeek || 0, '件', ''],
       ['shield', '#ffb547', '承認待ち', k.pendingApprovals || 0, '件', ''],
       ['hazard', '#ff5d6c', '安全アラート（7日）', k.alertsThisWeek || 0, '件', ''],
-      ['clock', '#ff7ad9', '削減時間（試算）', Number(k.savedHours || 0).toFixed(1), 'h', ''],
+      ['clock', '#ff7ad9', '削減時間（仮係数の試算）',Number(k.savedHours || 0).toFixed(1), 'h', ''],
     ];
     el.innerHTML = items
       .map(
@@ -1039,6 +1145,47 @@
     renderTaskRuns(activity.runsByTask30d);
   }
 
+  /* ---- ホームの原本サンプル表示：実データへ置き換えるか、サンプルと明示する ---- */
+
+  // 原本のアクティビティは固定・乱数の模擬通知なので、サーバの監査記録に置き換える。
+  function renderHomeFeed() {
+    const feed = $('#feed');
+    if (!feed) return;
+    setChartTitle(feed, 'bell', '最近の操作記録（監査ログ）');
+    feed.innerHTML = state.audit.length
+      ? state.audit
+          .slice(0, 14)
+          .map(
+            (e) =>
+              `<div class="fi" data-seq="${Number(e.seq)}" style="--c:${actorColor(e.actor)}"><span class="fic">${ic('key')}</span><div><b style="font-weight:600">${esc(e.type)}：${esc(e.detail)}</b><small>${esc(actorLabel(e.actor))} ・ ${esc(fmtTime(e.ts))}</small></div></div>`,
+          )
+          .join('')
+      : '<div class="empty">記録がありません</div>';
+  }
+
+  function labelHomeSamples() {
+    const lead = $('#pg-dash .pg-h p');
+    if (lead) {
+      lead.textContent =
+        '全現場の「撮影 → 3DGS → AIチェック → 承認」を横断表示します。件数と操作記録はサーバの記録、現場情報は登録済みのサンプルデータです（AIはデモ）。';
+    }
+    $$('#sites .site').forEach((el) => {
+      // 原本の「アラート」は承認待ちの有無を表すので、そのとおりに表示する。
+      const badge = el.querySelector('.al');
+      if (badge) badge.innerHTML = `${ic('clock', 'i sm')}承認待ちあり`;
+      const canvas = el.querySelector('canvas');
+      if (canvas && !el.querySelector('.sas-sample')) {
+        const note = document.createElement('small');
+        note.className = 'sas-sample';
+        note.style.cssText = 'display:block;text-align:right;padding:0 8px;font-size:10px;color:var(--tx3)';
+        note.textContent = '上の図はイメージ（サンプル）';
+        canvas.after(note);
+      }
+    });
+    const group = $('#roleCard h3 .r');
+    if (group && !group.textContent.includes('模擬')) group.append('（模擬）');
+  }
+
   // 元の refresh は固定サンプル値を描くため、画面遷移・ロール切替のたびに実値で描き直す。
   function keepRealKpis() {
     const page = A.P.dash;
@@ -1047,7 +1194,13 @@
       refresh.call(page);
       renderKpis();
       renderActivityCharts();
+      labelHomeSamples();
+      renderHomeFeed();
     };
+    // 原本は模擬通知をアクティビティへ追記する。この処理は原本の後に動くので描き直す。
+    window.SAS.on('notif', () => {
+      if (A.getPage() === 'dash') renderHomeFeed();
+    });
   }
 
   function bindSiteCards() {
@@ -1214,6 +1367,13 @@
   const decidedWord = (status) =>
     status === 'approved' ? '承認済み' : status === 'rejected' ? '却下済み' : '判断済み';
 
+  /* 依頼1件の現在の状態。取得できなければ undefined（一覧は一部しか持たないため使わない）。 */
+  const fetchApprovalStatus = (id) =>
+    api(`/approvals/${encodeURIComponent(id)}`).then(
+      (res) => (res && res.approval && res.approval.status) || undefined,
+      () => undefined,
+    );
+
   /* この画面の判断より先に、他の利用者が承認・却下していた場合。 */
   function decidedElsewhere(status, { stopped = false } = {}) {
     const word = decidedWord(status);
@@ -1302,12 +1462,11 @@
           return false;
         },
       );
-    const statusOf = (id) => (state.approvals.find((a) => a.id === id) || {}).status;
     // 保留・停止はサーバへ判断を送らない。ただし待つ間に他の利用者が判断した可能性がある。
     const hold = async (id, stopped) => {
-      const status = (await reload()) ? statusOf(id) : undefined;
+      const [status] = await Promise.all([fetchApprovalStatus(id), reload()]);
       if (status === 'approved' || status === 'rejected') return decidedElsewhere(status, { stopped });
-      // 再読込の失敗や一覧に無い場合は、承認待ちのままと断定しない。
+      // 状態を取得できない場合は、承認待ちのままと断定しない。
       const confirmed = status === 'pending';
       const head = stopped ? '停止しました。' : '保留にしました。';
       const rest = !confirmed
@@ -1352,10 +1511,11 @@
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
     } catch (err) {
-      const fresh = await reload();
       if (err.code === 'ALREADY_DECIDED') {
-        return decidedElsewhere(fresh ? statusOf(ap.id) : undefined, { stopped: A.AG.abort });
+        const [status] = await Promise.all([fetchApprovalStatus(ap.id), reload()]);
+        return decidedElsewhere(status, { stopped: A.AG.abort });
       }
+      await reload();
       throw failed('承認判断の送信結果を確認できませんでした', err);
     }
     // 送信中に「停止」が押されても判断はサーバで確定済み。停止扱いにせず結果を反映する。
@@ -1394,11 +1554,10 @@
         return;
       }
       // 一覧が古いままにならないよう再読込し、実際の結果を伝える。
-      const fresh = await refreshAll().then(
-        () => true,
-        () => false,
-      );
-      const status = fresh ? (state.approvals.find((a) => a.id === id) || {}).status : undefined;
+      const [status] = await Promise.all([
+        fetchApprovalStatus(id),
+        refreshAll().catch(() => undefined),
+      ]);
       A.toast(
         `他の利用者が判断済みです（${decidedWord(status)}）。この画面の判断は反映していません`,
         'info',
@@ -1449,14 +1608,15 @@
   async function loadData() {
     const [boot, approvals, reports, audit] = await Promise.all([
       api('/bootstrap'),
-      api('/approvals?status=all'),
+      loadApprovals(),
       api('/reports'),
       api('/audit'),
     ]);
     state.user = boot.user;
     state.dashboard = boot.dashboard;
     state.sites = boot.dashboard.sites || [];
-    state.approvals = approvals.approvals || [];
+    state.approvals = approvals.list;
+    state.approvalsCursor = approvals.cursor;
     state.reports = reports.reports || [];
     state.audit = audit.events || [];
     if (!state.sites.some((s) => s.id === state.selectedSiteId)) {
@@ -1559,6 +1719,7 @@
     markDemoOnlyTasks();
     useServerAuditOnGovernance();
     keepRealKpis();
+    pageApprovals();
     window.SAS.on('ready', () => setTimeout(afterBoot, 120));
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
