@@ -1,0 +1,11 @@
+[Unit]
+Description=Spatial Agent Studio — staging backup restore check (weekly)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
+UMask=0077
+ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/verify-backup.sh staging
+Nice=10
+TimeoutStartSec=15min

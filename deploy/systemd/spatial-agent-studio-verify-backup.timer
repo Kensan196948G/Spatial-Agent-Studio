@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly staging backup restore check for Spatial Agent Studio
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

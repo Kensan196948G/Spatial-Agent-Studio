@@ -266,9 +266,16 @@ async function verify(): Promise<void> {
       counts[t] = Number(count.rows[0]?.c ?? 0);
     }
     const chain = await verifyAuditChain(client);
+    // 呼び出し元（verify-backup.sh）が、意図したDBを検証したことを確認できるようにする。
+    const db = await client.query<{ name: string }>('SELECT current_database() AS name');
     console.log(
       JSON.stringify(
-        { tables: tables.rows.map((r) => r.table_name), counts, audit: chain },
+        {
+          database: db.rows[0]?.name,
+          tables: tables.rows.map((r) => r.table_name),
+          counts,
+          audit: chain,
+        },
         null,
         2,
       ),
