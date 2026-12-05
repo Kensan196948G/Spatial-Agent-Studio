@@ -1187,8 +1187,9 @@ P.dash={init(){
     <div class="card"><h3>${icon('spark')}業務別 AI処理件数</h3><div style="display:flex;align-items:center;gap:14px"><svg id="chDonut" viewBox="0 0 140 140" width="140" height="140" style="flex:none"></svg><div class="leg" id="donutLeg" style="flex:1"></div></div></div>
     <div class="card"><h3>${icon('bell')}アクティビティ<span class="r live"><i></i>LIVE（模擬）</span></h3><div class="feed" id="feed"></div></div></div>`;
   $('#sites').innerHTML=SITES.map(s=>`<div class="site" style="--c:${s.c}"><canvas width="300" height="104"></canvas>${s.live?`<span class="lv">${icon('cube')} 3Dビュー対応</span>`:''}${s.al?`<span class="al">${icon('hazard')}アラート</span>`:''}<div class="sb"><b>現場${s.id}　${s.n}</b><div class="sm"><span class="pill" style="--c:${s.c}">${icon('calendar')}撮影 ${s.last}</span><span class="pill">${icon('spark')}${s.ai}</span></div><div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--tx3);margin-top:6px"><span>進捗</span><span style="font-family:var(--mono)">${s.prog}%</span></div><div class="prog"><i data-w="${s.prog}"></i></div></div></div>`).join('');
+  thumbs.length=0;
   $$('#sites .site').forEach((el,i)=>{thumbs.push({cv:el.querySelector('canvas'),pts:genSite(SITES[i].type),o:i*1.3});el.addEventListener('click',()=>SITES[i].live?goto('viewer'):toast(`現場${SITES[i].id}の3Dデータはこのサンプルには含まれていません（現場Aのみ）`,'info','#9fb0d8'))});
-  setInterval(()=>{if(page!=='dash')return;const n={...LIVE_POOL[Math.floor(Math.random()*LIVE_POOL.length)],t:new Date(),demo:true};notify(n)},12000);
+  if(!P.dash._timer)P.dash._timer=setInterval(()=>{if(page!=='dash')return;const n={...LIVE_POOL[Math.floor(Math.random()*LIVE_POOL.length)],t:new Date(),demo:true};notify(n)},12000);
 },refresh(){
   const d=A.ROLE.defs[A.ROLE.cur];$('#dashHello').textContent=`ホーム ─ ${d.n}`;
   const kp=[['cube','#38e1ff','稼働現場',5,'現場',''],['drone','#8b7bff','今週の3D更新',11+S.newVer,'版','+'+(2+S.newVer)],['spark','#3ee07f','AI下書き（今週）',27+A.REP.length,'件','+'+A.REP.length],['shield','#ffb547','承認待ち',pending(),'件',''],['hazard','#ff5d6c','安全アラート（今週）',2+S.alerts,'件',''],['clock','#ff7ad9','削減時間（今週・試算）',38.5+S.tasks*0.8,'h','']];

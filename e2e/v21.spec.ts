@@ -271,3 +271,38 @@ test('回帰C: 統制画面はサーバの監査記録のみを表示し、サ�
   expect(hashes.length).toBeGreaterThan(0);
   expect(hashes.every((h) => /^[0-9a-f]{64}$/.test(h))).toBe(true);
 });
+
+test('回帰D: ホームKPIは画面遷移・ロール切替後も実値、模擬通知タイマーは1本', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __feedTimers: number };
+    w.__feedTimers = 0;
+    const original = window.setInterval.bind(window);
+    window.setInterval = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+      if (ms === 12000) w.__feedTimers += 1;
+      return original(handler, ms, ...args);
+    }) as typeof window.setInterval;
+  });
+  await asManagerIdentity(page);
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached(); // 起動後処理の完了
+  const kpis = page.locator('#kpis');
+  const expectRealKpis = async () => {
+    await expect(kpis).toContainText('現場数');
+    await expect(kpis).not.toContainText('今週の3D更新');
+  };
+  await expectRealKpis();
+
+  await page.locator('#nav .nb[data-pg="viewer"]').click();
+  await page.locator('#nav .nb[data-pg="dash"]').click();
+  await expectRealKpis();
+
+  await page.locator('#roleBtn').click();
+  await page.locator('#roleMenu .ritem[data-r="hq"]').click();
+  await expect(page.locator('#dashHello')).toContainText('本社');
+  await expectRealKpis();
+
+  const timers = await page.evaluate(
+    () => (window as unknown as { __feedTimers: number }).__feedTimers,
+  );
+  expect(timers).toBe(1);
+});

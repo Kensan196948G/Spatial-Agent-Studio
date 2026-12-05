@@ -947,6 +947,16 @@
       .join('');
   }
 
+  // 元の refresh は固定サンプル値を描くため、画面遷移・ロール切替のたびに実値で描き直す。
+  function keepRealKpis() {
+    const page = A.P.dash;
+    const refresh = page.refresh;
+    page.refresh = () => {
+      refresh.call(page);
+      renderKpis();
+    };
+  }
+
   function bindSiteCards() {
     $$('#sites .site').forEach((el, i) => {
       const site = state.sites[i];
@@ -1248,7 +1258,6 @@
     if (A.getPage() === 'dash') {
       A.P.dash.init();
       A.P.dash.refresh();
-      renderKpis();
       bindSiteCards();
     } else if (A.getPage() === 'approvals') {
       A.P.approvals.init();
@@ -1293,7 +1302,6 @@
     if (A.getPage() === 'dash') {
       A.P.dash.init();
       A.P.dash.refresh();
-      renderKpis();
       bindSiteCards();
     }
     updateSiteSelector();
@@ -1328,6 +1336,7 @@
     };
     markDemoOnlyTasks();
     useServerAuditOnGovernance();
+    keepRealKpis();
     window.SAS.on('ready', () => setTimeout(afterBoot, 120));
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
