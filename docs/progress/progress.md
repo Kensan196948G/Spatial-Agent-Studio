@@ -189,3 +189,4 @@
 - Staging の実行 checkout を分離し、監視・日次バックアップ・監査CSVの timer を有効化。
 - 詳細と残課題は [リリース記録 2026-12-06](../production/release-record-2026-12-06.md)。
 - 第3弾（#63）をマージし、Staging・本番を `1e538d4` へ反映。復元確認・依存監査の timer を追加した。
+- 第4弾（#65）を Staging・本番へ `4e2bc04` で反映。切り戻し訓練と unit 権限制限を実施。判定 CONDITIONAL GO（条件はリリース記録）。

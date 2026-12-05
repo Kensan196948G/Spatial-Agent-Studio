@@ -88,3 +88,28 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - 上の残課題のうち、ホームのサンプル値（実データ化または「デモのみ」表示の対象はグラフ）、文書整合、`load-test.mjs` のレート上限は対応した。
 
 残る承認・判断事項: 本番監査CSVの定期書き出し、監視失敗の通知先、承認者個人を監査に残す設計、実 LLM キー、実データの扱い。
+
+## 第4弾（#65）とリリース宣言
+
+**判定: CONDITIONAL GO**（個人利用MVPとして本番稼働可。下の条件あり。AI はデモ、データはサンプルのみ）
+
+- 対象: main `4e2bc04`（Staging・本番）。直前版 `1e538d4`。migration なし。
+- 内容: 承認一覧のページング、保留・停止時の個別状態確認、ホームの模擬通知を監査記録へ置換（監査画面を持たないロールには非表示）、Firefox/WebKit スモーク、書きかけ dump の掃除、API の 4xx/429/5xx 件数、API unit の権限制限、切り戻し訓練の手順。
+- `ci/local-verify` success（head `33294f6`、全8工程。マージ後の内容は同一）。ブラウザスモーク 8件成功（担当の実行。CI 対象外）。
+- 独立レビュー: Critical / High なし。Medium 1件は修正して E2E を追加（修正分の再レビューなし）。
+- Staging スモーク 8/8 合格。
+- 切り戻し訓練（2026-12-06、Staging）: `4e2bc04` → `1e538d4` は約3秒で health 復帰、監査連鎖 OK、新UI + 旧API でスモーク 8/8 合格。その後 `4e2bc04` へ復帰。
+- unit 権限制限: Staging → 本番の順に適用。Umask 0077 / NoNewPrivs 1 / Seccomp 2、再起動0回。`systemd-analyze security` は 9.8 → 9.1（依然 UNSAFE 判定）。退避先 `~/.local/state/spatial-agent-studio/unit-backup/20261206T084604/`。
+- 本番: health 200 / UI 200 / 誤パスワード・JWT なし・未認証は 401 / 公開 URL 302（Access）/ unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- バックアップ: `spatial_agent_studio_prod-20261205T234635Z.dump`、`spatial_agent_studio_preview-20261205T234459Z.dump`。
+- 切り戻し: 本番 checkout を `1e538d4` へ戻し `dist/web.prev` と入れ替えて再起動。unit は退避した版を書き戻して `daemon-reload`。
+
+### 条件（未確認）
+- Access ログイン後の本番画面と認証後の API は未確認（確認には人の OTP ログインが必要）。
+- timer の定時実行は、本番バックアップと health のみ確認。Staging バックアップ・監査CSV・依存監査は 12/07 早朝、復元確認は 12/13 が初回。
+- WebGPU 経路は未確認（headless は Canvas2D）。
+
+### 残課題
+- `/api/audit` は認証のみで全ロールが取得できる（認可モデルの変更は承認事項）。
+- 監視失敗の通知先がない。DB 接続ロールが superuser。承認者個人が監査に残らない。本番監査CSVの定期書き出しなし（いずれも承認・判断事項）。
+- 承認一覧の再読込と「さらに読み込む」の競合、模擬通知ごとのホーム再描画（Low）。E2E は約9分で上限15分に近づいている。
