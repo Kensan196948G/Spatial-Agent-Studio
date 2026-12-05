@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
 
 # 0600 の env ファイル（git管理外）。Cloudflare Access のロール割当を含む。
 # 例: ~/.config/spatial-agent-studio/preview-api.env
@@ -21,7 +21,7 @@ Environment=APP_ORIGIN=https://spatial-agent-studio-preview.pages.dev
 Environment=CORS_ORIGINS=https://spatial-agent-studio-preview.pages.dev,https://spatial-agent-studio-preview.mirai-dx-platform.com,https://spatial-agent-studio.pages.dev,https://spatial-agent-studio.mirai-dx-platform.com
 Environment=DATABASE_URL=postgresql:///spatial_agent_studio_preview?host=/var/run/postgresql
 
-ExecStart=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/node_modules/.bin/tsx src/api/server.ts
+ExecStart=%h/.local/share/spatial-agent-studio/staging-app/node_modules/.bin/tsx src/api/server.ts
 Restart=on-failure
 RestartSec=3
 

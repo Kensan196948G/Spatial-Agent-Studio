@@ -65,15 +65,18 @@ npx wrangler pages deploy <前の配備ディレクトリ> --project-name spatia
 ```
 
 **API（コード）**：`scripts/release.sh` が表示した切り戻しコマンドを実行します（[deploy.md §2.8](../deploy.md)）。
-`git checkout <commit>` は detached HEAD になるため使いません。手動の場合は次のとおりです。
+本番の checkout では `git checkout <commit>`（detached HEAD になる）を使いません。手動の場合は次のとおりです。
 
 ```bash
 cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
 git reset --keep <直前の正常な main の commit>
 env -u NODE_ENV pnpm install --frozen-lockfile --prod=false
-systemctl --user restart spatial-agent-studio-prod.service spatial-agent-studio.service
+systemctl --user restart spatial-agent-studio-prod.service
 curl -s http://127.0.0.1:7460/api/health
 ```
+
+Staging は別の checkout（`~/.local/share/spatial-agent-studio/staging-app`）を実行します。戻す場合は
+そこで `git checkout --detach <commit>` を行い、依存を導入して `spatial-agent-studio.service` を再起動します。
 
 **DB**：直近バックアップから復元（破壊的操作のため**人の判断**）。
 

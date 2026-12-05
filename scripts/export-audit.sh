@@ -4,6 +4,8 @@
 # 出力: ~/.local/share/spatial-agent-studio/audit-exports/audit-<DB>-<UTC>.csv + .sha256
 # 保持: 365世代（AUDIT_KEEP で変更可）。DBへは SELECT のみ（書込みなし）。
 set -euo pipefail
+# 監査ログには入力されたメールアドレス等が含まれるため、所有者のみ読めるようにする。
+umask 077
 
 DB="${1:-spatial_agent_studio_preview}"
 KEEP="${AUDIT_KEEP:-365}"

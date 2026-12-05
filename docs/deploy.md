@@ -131,7 +131,24 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 | Staging WebUI | Pages `spatial-agent-studio-preview`（§2） |
 | DB | `spatial_agent_studio_prod` / `spatial_agent_studio_preview` |
 
-> **注意**：両 API は同じメイン checkout を実行します。そこで `pnpm build` / `test:e2e` / `ci:local` / `dev` を
+| 環境 | 実行する checkout |
+| :-- | :-- |
+| 本番 | メイン checkout（`~/Projects/Business-Project/Spatial-Agent-Studio`、`main` ブランチ） |
+| Staging | `~/.local/share/spatial-agent-studio/staging-app`（専用 clone、detached HEAD） |
+
+Staging の初回設定（1回だけ）：
+
+```bash
+git clone https://github.com/Kensan196948G/Spatial-Agent-Studio.git ~/.local/share/spatial-agent-studio/staging-app
+```
+
+clone 後に依存を導入し、`deploy/systemd/` の Staging 用 unit（`WorkingDirectory` と `ExecStart`）を
+`~/.config/systemd/user/` へ反映して `systemctl --user daemon-reload` と再起動を行います。
+定期実行は `spatial-agent-studio-{health,backup,audit-export}.timer`（Staging 用）です。
+監査ログの書き出しは `~/.local/share/spatial-agent-studio/audit-exports/`（所有者のみ、365世代）。
+本番の監査ログの定期書き出しは、保存方針の承認が必要なため未設定です。
+
+> **注意**：本番はメイン checkout を直接実行します。そこで `pnpm build` / `test:e2e` / `ci:local` / `dev` を
 > 手で実行すると、未リリースのUIが本番に出ます。ビルドと検証は別の worktree で行ってください。
 > 本番ビルドに `SAS_API_BASE` を指定してはいけません（旧ホスト `sas-api-prod` は廃止済み）。
 
@@ -151,11 +168,10 @@ scripts/release.sh prod <commit>
 ビルドして差し替え → API再起動 → health・監査連鎖・`sas-commit` の確認を行います。失敗時と完了時に
 切り戻しコマンドを表示します。
 
-- 切り戻し先は `~/.local/state/spatial-agent-studio/release/prod.sha` です。無い初回は
-  `PREVIOUS=<稼働中の main の commit>` を指定します。
+- 本番の切り戻し先は `~/.local/state/spatial-agent-studio/release/prod.sha` です。無い初回は
+  `PREVIOUS=<稼働中の main の commit>` を指定します。Staging の切り戻し先は専用 checkout の直前の HEAD です。
 - 本番は、同じ commit の Staging 実行が成功している場合だけ進みます。
-- 両 API は同じ checkout を使うため、staging の後は間を空けずに prod を実行してください
-  （間に本番が再起動すると、未 migrate のまま新コードで起動します）。
+- Staging の実行は本番の checkout を変更しません。
 - migration は追加のみのため、コードの切り戻し時も残して問題ありません。
 
 ---

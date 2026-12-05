@@ -2,28 +2,30 @@
 # Spatial Agent Studio — 固定コミットの段階リリース（Staging → 本番）
 #
 # 使い方: scripts/release.sh <staging|prod> <commit>
-#   staging : リリース用checkoutを <commit> へ更新し、Staging DB を migrate して Staging API を再起動
-#   prod    : 本番DBをバックアップ・migrate し、本番UIを差し替えて本番API を再起動
+#   staging : Staging用checkout（STAGING_DIR）を <commit> にし、Staging DB を migrate して Staging API を再起動
+#   prod    : 本番用checkout（RELEASE_DIR）を <commit> へ進め、本番DBをバックアップ・migrate し、
+#             本番UIを差し替えて本番API を再起動
 # 環境変数:
 #   PREVIOUS=<commit>  切り戻し先を明示（状態ファイルが無い初回は必須）
 #   ALLOW_UNSTAGED=1   Staging で確認していない commit を本番に出す（緊急時のみ）
 #
-# 注意: Staging API と本番API は同じ checkout（RELEASE_DIR）を実行し、本番UIは
-# その dist/web を直接配信する。staging の後は続けて prod を実施すること。
+# Staging と本番は別の checkout を実行するため、staging の実行は本番に影響しない。
+# 本番UIは RELEASE_DIR の dist/web を直接配信する。
 # RELEASE_DIR で `pnpm build` / `test:e2e` / `ci:local` / `dev` を手で実行しない。
 set -euo pipefail
 
 STAGE="${1:-}"
 TARGET="${2:-}"
 RELEASE_DIR="${RELEASE_DIR:-$HOME/Projects/Business-Project/Spatial-Agent-Studio}"
+STAGING_DIR="${STAGING_DIR:-$HOME/.local/share/spatial-agent-studio/staging-app}"
 STATE_DIR="${RELEASE_STATE_DIR:-$HOME/.local/state/spatial-agent-studio/release}"
 
 die() { echo "[release] ERROR: $*" >&2; exit 1; }
 log() { echo "[release] $*"; }
 
 case "$STAGE" in
-  staging) UNIT=spatial-agent-studio.service; DB=spatial_agent_studio_preview; PORT=7450 ;;
-  prod) UNIT=spatial-agent-studio-prod.service; DB=spatial_agent_studio_prod; PORT=7460 ;;
+  staging) UNIT=spatial-agent-studio.service; DB=spatial_agent_studio_preview; PORT=7450; APP_DIR="$STAGING_DIR" ;;
+  prod) UNIT=spatial-agent-studio-prod.service; DB=spatial_agent_studio_prod; PORT=7460; APP_DIR="$RELEASE_DIR" ;;
   *) die "使い方: scripts/release.sh <staging|prod> <commit>" ;;
 esac
 [ -n "$TARGET" ] || die "commit を指定してください"
@@ -33,16 +35,27 @@ unset NODE_ENV SAS_API_BASE VITE_API_BASE_URL SAS_BUILD_OUT DATABASE_URL \
   PGHOST PGPORT PGUSER PGDATABASE PGSERVICE BACKUP_DIR BACKUP_KEEP
 
 # ---------- 変更前の確認 ----------
-cd "$RELEASE_DIR"
+[ -e "$APP_DIR/.git" ] || die "$APP_DIR に checkout がありません（docs/deploy.md §2.8 の初回設定）"
+if [ "$STAGE" = "staging" ]; then
+  [ "$(realpath "$STAGING_DIR")" != "$(realpath "$RELEASE_DIR")" ] || die "STAGING_DIR と RELEASE_DIR は分けてください"
+  # unit がこの checkout を実行していなければ、更新しても反映されない。
+  [ "$(systemctl --user show -p WorkingDirectory --value "$UNIT")" = "$STAGING_DIR" ] \
+    || die "$UNIT の WorkingDirectory が $STAGING_DIR ではありません"
+fi
+cd "$APP_DIR"
 git fetch --quiet origin
 SHA="$(git rev-parse --verify --quiet "${TARGET}^{commit}")" || die "commit が見つかりません: $TARGET"
 git merge-base --is-ancestor "$SHA" origin/main || die "origin/main にマージ済みの commit ではありません"
-[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || die "$RELEASE_DIR は main ブランチである必要があります"
-[ -z "$(git status --porcelain --untracked-files=no)" ] || die "$RELEASE_DIR に未コミットの変更があります"
+[ -z "$(git status --porcelain --untracked-files=no)" ] || die "$APP_DIR に未コミットの変更があります"
 [ -z "$(git status --porcelain -- src web-v21 db scripts)" ] || die "src/web-v21/db/scripts に未追跡ファイルがあります"
-git merge-base --is-ancestor HEAD "$SHA" || die "fast-forward できません（現在 $(git rev-parse HEAD)）"
-
-PREVIOUS="${PREVIOUS:-$(cat "$STATE_DIR/prod.sha" 2>/dev/null || true)}"
+if [ "$STAGE" = "prod" ]; then
+  [ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || die "$APP_DIR は main ブランチである必要があります"
+  git merge-base --is-ancestor HEAD "$SHA" || die "fast-forward できません（現在 $(git rev-parse HEAD)）"
+  PREVIOUS="${PREVIOUS:-$(cat "$STATE_DIR/prod.sha" 2>/dev/null || true)}"
+else
+  # Staging は専用checkoutを detached HEAD で使う。切り戻し先は現在の HEAD。
+  PREVIOUS="${PREVIOUS:-$(git rev-parse HEAD)}"
+fi
 [ -n "$PREVIOUS" ] || die "切り戻し先が不明です。PREVIOUS=<稼働中の main の commit> を指定してください"
 PREVIOUS="$(git rev-parse --verify --quiet "${PREVIOUS}^{commit}")" || die "PREVIOUS が不正です"
 git merge-base --is-ancestor "$PREVIOUS" origin/main || die "PREVIOUS が origin/main にありません"
@@ -57,7 +70,11 @@ log "バックアップ: $DB"
 scripts/backup-db.sh "$DB"
 
 # ---------- ここから変更 ----------
-ROLLBACK="git -C $RELEASE_DIR reset --keep $PREVIOUS && (cd $RELEASE_DIR && pnpm install --frozen-lockfile --prod=false)"
+if [ "$STAGE" = "prod" ]; then
+  ROLLBACK="git -C $APP_DIR reset --keep $PREVIOUS && (cd $APP_DIR && pnpm install --frozen-lockfile --prod=false)"
+else
+  ROLLBACK="git -C $APP_DIR checkout --detach $PREVIOUS && (cd $APP_DIR && pnpm install --frozen-lockfile --prod=false)"
+fi
 SWAPPED=0
 on_exit() {
   local code=$?
@@ -65,11 +82,15 @@ on_exit() {
   local cmd="$ROLLBACK"
   [ "$SWAPPED" = 1 ] && cmd="$cmd && rm -rf $RELEASE_DIR/dist/web && mv $RELEASE_DIR/dist/web.prev $RELEASE_DIR/dist/web"
   echo "[release] 失敗しました（exit=$code）。切り戻し:" >&2
-  echo "  $cmd && systemctl --user restart spatial-agent-studio.service spatial-agent-studio-prod.service" >&2
+  echo "  $cmd && systemctl --user restart $UNIT" >&2
 }
 trap on_exit EXIT
 
-git merge --quiet --ff-only "$SHA"
+if [ "$STAGE" = "prod" ]; then
+  git merge --quiet --ff-only "$SHA"
+else
+  git checkout --quiet --detach "$SHA"
+fi
 pnpm install --frozen-lockfile --prod=false --silent
 [ -x node_modules/.bin/tsx ] || die "tsx がありません（依存の導入に失敗）"
 
@@ -116,7 +137,7 @@ mkdir -p "$STATE_DIR"
 printf '%s\n' "$SHA" >"$STATE_DIR/${STAGE}.sha"
 log "完了。切り戻しが必要な場合:"
 if [ "$STAGE" = "prod" ]; then
-  echo "  $ROLLBACK && rm -rf $RELEASE_DIR/dist/web && mv $RELEASE_DIR/dist/web.prev $RELEASE_DIR/dist/web && systemctl --user restart spatial-agent-studio.service spatial-agent-studio-prod.service"
+  echo "  $ROLLBACK && rm -rf $RELEASE_DIR/dist/web && mv $RELEASE_DIR/dist/web.prev $RELEASE_DIR/dist/web && systemctl --user restart $UNIT"
 else
-  echo "  $ROLLBACK && systemctl --user restart spatial-agent-studio.service"
+  echo "  $ROLLBACK && systemctl --user restart $UNIT"
 fi
