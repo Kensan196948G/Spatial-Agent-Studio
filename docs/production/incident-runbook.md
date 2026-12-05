@@ -1,7 +1,7 @@
 # インシデント対応手順（本番）
 
-最終更新：2026-11-20
-対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／API は同一オリジン `/api/*`（`127.0.0.1:7460`）／`spatial-agent-studio.pages.dev`
+最終更新：2026-12-06
+対象：`https://spatial-agent-studio.mirai-dx-platform.com`（WebUI）／API は同一オリジン `/api/*`（`127.0.0.1:7460`）
 
 > サービス操作（systemd）は**人間が実行**する。AIは手順・検証コマンド・証跡収集を担当する。
 
@@ -27,8 +27,10 @@ journalctl --user -u spatial-agent-studio.service -n 50 --no-pager
 scripts/healthcheck.sh
 ```
 
+本番 API の確認は `curl -s --max-time 5 http://127.0.0.1:7460/api/health` です。
+
 判定：
-- APIは応答するがUIだけ → Pages側（配備・Access）を疑う
+- 本番の API は応答するが画面だけ異常 → メイン checkout の `dist/web` と Access を確認（Staging の画面は Pages）
 - APIが落ちている → §3 再起動
 - DBエラー → §4 復元
 
@@ -40,7 +42,7 @@ sleep 3
 curl -s http://127.0.0.1:7450/api/health
 ```
 
-本番APIを分離済みの場合：
+本番 API：
 
 ```bash
 systemctl --user restart spatial-agent-studio-prod.service
@@ -56,13 +58,17 @@ curl -s https://sas-api.mirai-dx-platform.com/api/health
 
 ## 4. ロールバック
 
-**WebUI（Pages）**：直前の正常デプロイへ戻す。
+**本番 WebUI**：本番の画面は Pages ではなく、本番 API がメイン checkout の `dist/web` を配信します。
+直前の版は `dist/web.prev` に残っています（`scripts/release.sh` の実行1回分）。
 
 ```bash
-npx wrangler pages deployment list --project-name spatial-agent-studio | head
-npx wrangler pages deploy <前の配備ディレクトリ> --project-name spatial-agent-studio --branch main
-# もしくはダッシュボードで該当デプロイを「Rollback」
+cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+test -f dist/web.prev/index.html && rm -rf dist/web && mv dist/web.prev dist/web
+grep -o 'sas-commit" content="[^"]*"' dist/web/index.html
 ```
+
+**Staging WebUI（Pages `spatial-agent-studio-preview`）**：別の worktree で直前の commit をビルドして再配備します
+（[deploy.md §2](../deploy.md)）。
 
 **API（コード）**：`scripts/release.sh` が表示した切り戻しコマンドを実行します（[deploy.md §2.8](../deploy.md)）。
 本番の checkout では `git checkout <commit>`（detached HEAD になる）を使いません。手動の場合は次のとおりです。

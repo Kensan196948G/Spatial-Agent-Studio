@@ -190,6 +190,11 @@ export type Dashboard = {
   };
   recent: AuditEvent[];
   pending: Approval[];
+  activity: {
+    /** ちょうど8件、古い順。週は月曜始まり（Asia/Tokyo）。実行が無い週は0。 */
+    weeklyRuns: Array<{ weekStart: string; count: number }>;
+    runsByTask30d: Record<TaskKind, number>;
+  };
 };
 
 export type Bootstrap = {

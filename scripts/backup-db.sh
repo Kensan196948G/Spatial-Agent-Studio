@@ -24,7 +24,10 @@ fi
 
 mkdir -p "$OUT_DIR"
 chmod 700 "$OUT_DIR"
-"$PG_DUMP" --format=custom --no-owner --no-privileges --file "$FILE" "$DB"
+# 途中で失敗したファイルを正常な dump と取り違えないよう、一時名へ書いてから改名する。
+trap 'rm -f "$FILE.partial"' EXIT
+"$PG_DUMP" --format=custom --no-owner --no-privileges --file "$FILE.partial" "$DB"
+mv "$FILE.partial" "$FILE"
 sha256sum "$FILE" > "$FILE.sha256"
 
 # 保持世代を超えた古いバックアップを削除（新しい順に残す）

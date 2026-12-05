@@ -8,7 +8,7 @@
 
 ## スタック
 
-- Node.js 22 / pnpm 12 / TypeScript strict
+- Node.js 22 / pnpm 10 以上 / TypeScript strict
 - Web: **V2.1システム版の静的UIシェル**（`web-v21/`）＋ `bridge.js`。`src/web/` のReact版は開発初期のレガシーでビルド対象外
 - API: Fastify 5（`src/api`）
 - DB: PostgreSQL（`db/migrations`, `scripts/db.ts`）
@@ -25,7 +25,7 @@ pnpm run test:unit
 pnpm run test:api       # test DB reset→migrate→seed→API tests
 pnpm run build          # V2.1 UI を dist/web へ
 pnpm run test:e2e       # test DB reset + build + Playwright
-pnpm ci:local           # local CI + GitHub status ci/local-verify（V2.1 E2E 4本）
+pnpm ci:local           # local CI + GitHub status ci/local-verify（clean な HEAD のみ）
 pnpm run secret-scan
 pnpm run db:migrate
 pnpm run db:seed

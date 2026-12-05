@@ -947,6 +947,98 @@
       .join('');
   }
 
+  /* ---- ホームのグラフ：件数はサーバの集計（dashboard.activity）だけを表示する ---- */
+
+  // サーバが集計しない業務は 0 件ではなく「デモのみ」と表示する。
+  const ACTIVITY_TASKS = [
+    ['asbuilt', '出来形管理', '#38e1ff'],
+    ['earthwork', '土量・運搬', '#ffb547'],
+    ['safety', '安全離隔', '#ff5d6c'],
+    ['inspect', '変状点検', '#8b7bff'],
+  ];
+  const toCount = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+  const chartText = (x, y, text, { size = 9, fill = '#6c7ba4' } = {}) =>
+    `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" text-anchor="middle">${esc(text)}</text>`;
+
+  function setChartTitle(chart, icon, title, unit) {
+    const card = chart.closest('.card');
+    const heading = card && card.querySelector('h3');
+    if (heading) heading.innerHTML = `${ic(icon)}${title}${unit ? `<span class="r">${unit}</span>` : ''}`;
+  }
+
+  function renderWeeklyRuns(weekly) {
+    const svg = $('#chWeek');
+    if (!svg) return;
+    setChartTitle(svg, 'chart', 'AI実行件数（週次・直近8週）', '件');
+    if (!Array.isArray(weekly) || !weekly.length) {
+      svg.innerHTML = chartText(180, 88, '未取得', { size: 13 });
+      return;
+    }
+    const counts = weekly.map((w) => toCount(w.count));
+    const max = Math.max(...counts);
+    const width = 330 / weekly.length;
+    const bars = weekly
+      .map((w, i) => {
+        const x = 30 + i * width + 4;
+        const center = x + (width - 8) / 2;
+        const height = max ? (counts[i] / max) * 120 : 0;
+        const color = i === weekly.length - 1 ? '#3ee07f' : '#8b7bff';
+        return (
+          `<rect class="grow" data-week="${esc(w.weekStart)}" data-count="${counts[i]}" x="${x}" y="${146 - height}" width="${width - 8}" height="${height}" rx="3" fill="${color}"/>` +
+          chartText(center, 142 - height, String(counts[i]), { size: 10 }) +
+          chartText(center, 162, String(w.weekStart).slice(5).replace('-', '/'))
+        );
+      })
+      .join('');
+    svg.innerHTML =
+      '<line x1="30" x2="360" y1="146" y2="146" stroke="rgba(140,170,255,.2)"/>' +
+      bars +
+      (max ? '' : chartText(195, 80, '実行なし', { size: 13 }));
+  }
+
+  function renderTaskRuns(byTask) {
+    const svg = $('#chDonut');
+    const legend = $('#donutLeg');
+    if (!svg || !legend) return;
+    setChartTitle(svg, 'spark', '業務別 AI実行件数（直近30日）');
+    const rows = ACTIVITY_TASKS.map(([task, name, color]) => {
+      const demo = isDemoOnly(task);
+      return { task, name, color, demo, count: !demo && byTask ? toCount(byTask[task]) : null };
+    });
+    const total = rows.reduce((sum, row) => sum + (row.count || 0), 0);
+    const length = 2 * Math.PI * 52;
+    const circle = (color, extra = '') =>
+      `<circle cx="70" cy="70" r="52" fill="none" stroke="${color}" stroke-width="16"${extra}/>`;
+    let offset = 0;
+    let arcs = circle('rgba(140,170,255,.15)');
+    rows.forEach((row) => {
+      if (!row.count) return;
+      const arc = (row.count / total) * length;
+      arcs += circle(
+        row.color,
+        ` data-task="${row.task}" stroke-dasharray="${arc} ${length}" stroke-dashoffset="${-offset}" transform="rotate(-90 70 70)"`,
+      );
+      offset += arc;
+    });
+    const center = byTask
+      ? chartText(70, 68, String(total), { size: 22, fill: 'var(--tx)' }) +
+        chartText(70, 85, total ? '件（30日）' : '実行なし', { size: 10 })
+      : chartText(70, 74, '未取得', { size: 13 });
+    svg.innerHTML = arcs + center;
+    legend.innerHTML = rows
+      .map(
+        (row) =>
+          `<div data-task="${row.task}"><i style="background:${row.color}"></i>${row.name}<b>${row.demo ? 'デモのみ' : row.count === null ? '—' : row.count}</b></div>`,
+      )
+      .join('');
+  }
+
+  function renderActivityCharts() {
+    const activity = (state.dashboard && state.dashboard.activity) || {};
+    renderWeeklyRuns(activity.weeklyRuns);
+    renderTaskRuns(activity.runsByTask30d);
+  }
+
   // 元の refresh は固定サンプル値を描くため、画面遷移・ロール切替のたびに実値で描き直す。
   function keepRealKpis() {
     const page = A.P.dash;
@@ -954,6 +1046,7 @@
     page.refresh = () => {
       refresh.call(page);
       renderKpis();
+      renderActivityCharts();
     };
   }
 
@@ -1086,12 +1179,18 @@
   // 実行中のシナリオで承認が取れなかった場合だけ値を持つ（開始時に null へ戻す）。
   let outcome = null;
 
-  function notApproved(reason, { stopped = false } = {}) {
+  function notApproved(reason, { stopped = false, unconfirmed = false } = {}) {
     const task = A.AG.task;
     const demo = isDemoOnly(task);
     const [lead, label, where] = {
       rejected: ['却下されたため', '却下', '却下は監査ログに記録しました。'],
-      held: ['保留にしたため', '保留', '承認依頼は承認待ちのままです。'],
+      held: [
+        '保留にしたため',
+        '保留',
+        unconfirmed
+          ? '最新の状態を確認できません。承認画面で確認してください。'
+          : '承認依頼は承認待ちのままです。',
+      ],
       no_permission: [
         '承認権限がないため',
         demo ? '権限なし' : '承認待ち',
@@ -1111,6 +1210,23 @@
   }
 
   const notApprovedText = (fallback) => (outcome ? outcome.text : fallback);
+
+  const decidedWord = (status) =>
+    status === 'approved' ? '承認済み' : status === 'rejected' ? '却下済み' : '判断済み';
+
+  /* この画面の判断より先に、他の利用者が承認・却下していた場合。 */
+  function decidedElsewhere(status, { stopped = false } = {}) {
+    const word = decidedWord(status);
+    const note = `他の利用者が${word}です。この画面の判断は反映していません。承認画面で結果を確認してください。`;
+    outcome = {
+      label: `他の利用者が${word}`,
+      text: A.AG.task === 'safety' ? `${note}この画面ではアラートを送信していません。` : note,
+      act: 'approvals',
+      stopNote: stopped ? note : '',
+    };
+    A.toast(`他の利用者が${word}です。この画面の判断は反映していません`, 'info', '#ffb547', 6000);
+    return { ok: false, reason: 'decided_elsewhere' };
+  }
 
   function addHoldButton() {
     const reject = $('#apNo');
@@ -1179,14 +1295,28 @@
       );
     // 判断の送信後に画面の再読込だけが失敗しても、判断の失敗とは扱わない。
     const reload = () =>
-      refreshAll().catch(() => {
-        A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
-      });
-    // 「停止」は却下ではなく保留。サーバへ判断を送らず pending のままにする。
-    const hold = async () => {
-      await reload();
-      A.toast('停止しました。承認依頼は保留（承認待ちのまま）です', 'clock', '#ffb547', 6000);
-      return notApproved('held', { stopped: true });
+      refreshAll().then(
+        () => true,
+        () => {
+          A.toast('最新の状態を再読込できませんでした', 'alert', '#ffb547', 5000);
+          return false;
+        },
+      );
+    const statusOf = (id) => (state.approvals.find((a) => a.id === id) || {}).status;
+    // 保留・停止はサーバへ判断を送らない。ただし待つ間に他の利用者が判断した可能性がある。
+    const hold = async (id, stopped) => {
+      const status = (await reload()) ? statusOf(id) : undefined;
+      if (status === 'approved' || status === 'rejected') return decidedElsewhere(status, { stopped });
+      // 再読込の失敗や一覧に無い場合は、承認待ちのままと断定しない。
+      const confirmed = status === 'pending';
+      const head = stopped ? '停止しました。' : '保留にしました。';
+      const rest = !confirmed
+        ? '最新の状態を確認できません。承認画面で確認してください'
+        : stopped
+          ? '承認依頼は保留（承認待ちのまま）です'
+          : '承認依頼は承認待ちに残っています';
+      A.toast(`${head}${rest}`, 'clock', '#ffb547', 6000);
+      return notApproved('held', { stopped, unconfirmed: !confirmed });
     };
 
     let ap;
@@ -1200,7 +1330,7 @@
     } catch (err) {
       throw failed('承認依頼の登録を確認できませんでした', err);
     }
-    if (A.AG.abort) return hold();
+    if (A.AG.abort) return hold(ap.id, true);
     if (!state.user || !state.user.canApprove) {
       A.toast('承認権限がないため、承認待ちに登録しました', 'lock', '#ffb547', 4200);
       await reload();
@@ -1211,13 +1341,9 @@
     const answer = await waitApproval();
     hideApprovalModal();
     // 停止ボタンは abort を立ててから承認待ちを解除するため、ここで却下と判別できる。
-    if (A.AG.abort) return hold();
+    if (A.AG.abort) return hold(ap.id, true);
     // 保留ボタンはサーバへ何も送らず、pending のまま正常終了する。
-    if (answer === HOLD) {
-      await reload();
-      A.toast('保留にしました。承認依頼は承認待ちに残っています', 'clock', '#ffb547', 6000);
-      return notApproved('held');
-    }
+    if (answer === HOLD) return hold(ap.id, false);
     const ok = answer === true;
     let decision;
     try {
@@ -1226,7 +1352,10 @@
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
     } catch (err) {
-      await reload();
+      const fresh = await reload();
+      if (err.code === 'ALREADY_DECIDED') {
+        return decidedElsewhere(fresh ? statusOf(ap.id) : undefined, { stopped: A.AG.abort });
+      }
       throw failed('承認判断の送信結果を確認できませんでした', err);
     }
     // 送信中に「停止」が押されても判断はサーバで確定済み。停止扱いにせず結果を反映する。
@@ -1260,7 +1389,22 @@
         body: JSON.stringify({ decision: ok ? 'approve' : 'reject' }),
       });
     } catch (err) {
-      A.toast(esc(err.message || '判断の送信に失敗しました'), 'alert', '#ff5d6c', 5000);
+      if (err.code !== 'ALREADY_DECIDED') {
+        A.toast(esc(err.message || '判断の送信に失敗しました'), 'alert', '#ff5d6c', 5000);
+        return;
+      }
+      // 一覧が古いままにならないよう再読込し、実際の結果を伝える。
+      const fresh = await refreshAll().then(
+        () => true,
+        () => false,
+      );
+      const status = fresh ? (state.approvals.find((a) => a.id === id) || {}).status : undefined;
+      A.toast(
+        `他の利用者が判断済みです（${decidedWord(status)}）。この画面の判断は反映していません`,
+        'info',
+        '#ffb547',
+        6000,
+      );
       return;
     }
     A.toast(ok ? '承認しました' : '却下しました', ok ? 'checkc' : 'x', ok ? '#3ee07f' : '#ff5d6c');
@@ -1385,7 +1529,6 @@
 
   async function start(user) {
     state.user = user;
-    if (navigator.webdriver && A.AG) A.AG.speed = 4;
     if (A.MODEL_INFO) {
       A.MODEL_INFO.claude = 'AI（デモ）・決定的計算エンジン';
       A.MODEL_INFO.openai = 'AI（デモ）・決定的計算エンジン';

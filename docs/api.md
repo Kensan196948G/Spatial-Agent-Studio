@@ -46,6 +46,7 @@ POST /api/auth/login
 | POST | `/api/auth/login` | 不要 | ログイン。Cookie + token |
 | POST | `/api/auth/logout` | 任意 | セッション破棄 |
 | GET | `/api/auth/me` | 必須 | 現在のユーザー |
+| POST | `/api/auth/access` | Access | Access 通過後のサインイン。`SAS_REQUIRE_ACCESS_JWT=true`（本番）は `Cf-Access-Jwt-Assertion` を検証し、それ以外は本文の `email`（`SAS_ACCESS_EMAIL_LOGIN=false` で無効）。ロール未割当は 403。承認権限は `agent` ロールのみ |
 | GET | `/api/bootstrap` | 必須 | `{ user, dashboard }` |
 
 ### 現場・ダッシュボード
@@ -53,7 +54,10 @@ POST /api/auth/login
 | Method | Path | 認証 | 説明 |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/health` | 不要 | `{ ok, db, version, commit, time, aiMode }` |
-| GET | `/api/dashboard` | 必須 | 現場一覧・KPI・承認待ち・最近の監査 |
+| GET | `/api/dashboard` | 必須 | 現場一覧・KPI・承認待ち・最近の監査・`activity`（`weeklyRuns` は月曜始まり JST の直近8週、`runsByTask30d` は直近30日の業務別件数） |
+| GET | `/api/runs/:id` | 必須 | AI実行の結果と手順 |
+| POST | `/api/ai/narrate` | 必須（Origin確認） | `{ siteId, task }`。AIゲートウェイ経由の説明文（キー未設定は demo） |
+| GET | `/api/system/info` | 必須 | 環境・版・件数などのシステム情報 |
 | GET | `/api/sites` | 必須 | 現場セレクタ用の現場一覧 |
 | GET | `/api/sites/:id` | 必須 | 現場詳細（model / versions） |
 | GET | `/api/sites/:id/reports` | 必須 | 現場の確定レポート |
@@ -143,7 +147,8 @@ POST /api/approvals/:id/decision
 - `/api/auth/*`：別枠で `SAS_RATE_LIMIT_AUTH_PER_MINUTE`（既定 120）。
 - 超過時は `429 { error: { code: "RATE_LIMITED", ... } }` と `Retry-After`（秒）。監査ログには記録しない。
 - 接続元IPは、ソケットがループバック（cloudflared）の場合のみ `X-Forwarded-For` の末尾1件を採用する。
-- `scripts/load-test.mjs` は既定の上限を超え得る。負荷試験の際は対象環境の上限を一時的に引き上げる。
+- IPv6 は /64 単位で数える（IPv4射影アドレスは IPv4 として扱う）。ログイン試行の制限も同じ単位。
+- `scripts/load-test.mjs` は既定で毎秒15件に抑え、429 を別に数える。上限そのものを試す場合はローカルのインスタンスで引き上げる。
 
 ## CORS / セキュリティヘッダー
 

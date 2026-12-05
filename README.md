@@ -190,7 +190,7 @@ pnpm ci:local
 ## 🚀 クイックスタート（ローカル）
 
 ```bash
-# 前提: Node.js 22+ / pnpm 12+ / PostgreSQL 16+
+# 前提: Node.js 22+ / pnpm 10+ / PostgreSQL 16+
 pnpm install
 
 createdb spatial_agent_studio

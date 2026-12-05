@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly production backup restore check for Spatial Agent Studio
+
+[Timer]
+OnCalendar=Sun *-*-* 04:20:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

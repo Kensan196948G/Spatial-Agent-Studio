@@ -4,9 +4,10 @@
 
 現場の3Dビュー上でAI（デモ）が計測・判定・帳票下書きを行い、**人が承認して初めて確定**する
 個人利用MVPです。本番正式版ではなく、主要価値を1人で操作・検証できる最小構成です。
+同じ構成を Cloudflare Access 配下の「本番」ホストでも運用していますが、AI はデモ、データはサンプルのみです。
 
 - 対象：PCブラウザ、1ユーザー（manager / staff の2ロール）
-- 対象外：実3DGS生成、実LLM、SSO、外部連携、本番配備、マルチテナント
+- 対象外：実3DGS生成、実LLMの常用、外部連携、実データ、マルチテナント
 
 ## 2. コンポーネント
 
@@ -20,7 +21,7 @@
 └──────────────────────────┬─────────────────────────────────┘
                            │ HTTPS (Pages → Tunnel) / same-origin (local)
 ┌──────────────────────────▼─────────────────────────────────┐
-│ Fastify API (Node 22 + TypeScript, port 7440/7450)         │
+│ Fastify API (Node 22 + TypeScript, port 7440/7450/7460)    │
 │  ├─ @fastify/cookie + @fastify/cors                         │
 │  ├─ auth: scrypt, session token hash, manager/staff         │
 │  ├─ agent: スクリプト化デモ（6ステップ、外部LLMなし）       │
@@ -69,7 +70,8 @@
   - クロスオリジン（Pages）：`Authorization: Bearer <token>`。`sessionStorage`に保持。
 - 認可：`manager` のみ承認・却下。`staff` は403、監査に`DENY`。
 - CSRF：SameSite=Lax + `Origin`許可リスト（`APP_ORIGIN` / `CORS_ORIGINS` / localhost）。
-- ログイン試行：同一IP+メールで5回/10分の簡易制限（429）。
+- ログイン試行：同一IP（IPv6 は /64）+メールで5回/10分の簡易制限（429）。別に `/api/*` 全体のレート制限（[api.md](api.md)）。
+- Cloudflare Access：本番は Access の JWT を検証してサインインする。承認権限は `agent` ロールのみ。
 
 ## 6. 監査ログ
 
@@ -77,9 +79,9 @@
 hash = SHA-256(prev_hash | createdAt(ISO) | actor | type | detail)
 ```
 
-- `appendAudit()` はPostgreSQLのアドバイザリロックで直列化。
+- `appendAudit()` はトランザクション内で呼び、PostgreSQLのアドバイザリロックで直列化。
 - `verifyAuditChain()` は全件を再計算し、`prev_hash`と`hash`の両方を検証。
-- `audit_events` の `UPDATE` / `DELETE` はトリガで例外。
+- `audit_events` の `UPDATE` / `DELETE` / `TRUNCATE` はトリガで例外。
 - 主なtype：`LOGIN` / `RUN_REQUESTED` / `RUN_COMPLETED` / `APPROVAL_REQUESTED` /
   `APPROVED` / `REJECTED` / `REPORT_CREATED` / `DENY` / `SEED`。
 
@@ -94,7 +96,7 @@ hash = SHA-256(prev_hash | createdAt(ISO) | actor | type | detail)
 
 ## 8. 制約・将来
 
-- Preview APIはホスト上のローカルプロセス。ホスト停止で利用不可。
+- Staging・本番の API は同じホストの systemd プロセス（実行 checkout は別）。ホスト停止で利用不可。
 - 計算エンジンはサンプル地形の解析モデル。実データ適用には3DGS/点群/設計データの取込が必要。
-- WebGPU、実LLM、SSO、外部連携はBacklog。
+- WebGPU、実LLM の常用、外部連携はBacklog。
 - 詳細は [README](../README.md) と [進捗](../docs/progress/progress.md) を参照。
