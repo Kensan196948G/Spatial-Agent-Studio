@@ -33,3 +33,43 @@ Access ログインで承認権限（manager アカウント）が付くのは�
 
 DB 変更はないため、コードを直前の版へ戻して両 API を再起動し、UI は `dist/web.prev` を戻す。
 手順は [incident-runbook.md](incident-runbook.md) を参照。
+
+---
+
+# リリース記録 2026-12-06（次の開発ステップ10件）
+
+## 対象
+
+| PR | 内容 | マージ commit |
+| :-- | :-- | :-- |
+| #60 | 承認結果の区別と保留ボタン、API堅牢化、CI対象の固定（項目 1・2・3・7・8・9・10） | `ee2117a` |
+| #61 | Staging の checkout 分離、Staging の監視・バックアップ・監査CSV（項目 4・5・6） | `d11a2af` |
+
+Staging・本番とも `d11a2af`。本番の直前の版は `ee2117a`、その前は `7cd9fe9`。migration はなし。
+
+## 検証
+
+- 両 PR の head で `ci/local-verify` success（全8工程）。
+- 独立レビュー: Critical / High なし。#60 の指摘修正は再確認済み。#61 の指摘修正は再レビューなし。
+- Staging スモーク 8/8 合格。偽装した `X-Forwarded-For` を送っても、接続元は実クライアントの公開IPと判定された。
+- 本番: health 200（commit 一致）/ デモログイン・JWT なし・未認証は 401 / 公開 URL 302（Access）/ unit 3件 active・再起動 0 回 / 監査連鎖 OK。
+- Staging の health / backup / audit-export は手動で1回ずつ成功し、timer を有効化した（定時実行は未確認）。
+- 未確認: Access ログイン後の本番画面の目視操作、Chromium 以外のブラウザ。
+
+## 構成の変更（このホスト）
+
+- Staging API は `~/.local/share/spatial-agent-studio/staging-app` を実行する。変更前の unit は
+  `~/.local/state/spatial-agent-studio/unit-backup-20261206/` に保存した。
+
+## 切り戻し
+
+`scripts/release.sh` の表示どおり、対象環境の checkout を直前の版へ戻して該当 unit を再起動する。
+Staging の分離自体を戻す場合は、保存した unit を書き戻して `daemon-reload` する。
+
+## 残課題
+
+- 本番の監査CSVの定期書き出し（入力されたメールアドレスを含む記録の長期保存。承認事項）
+- 監視失敗の通知先
+- 承認者個人を監査に残す設計
+- ホームのサンプル値の明示または実データ化、文書整合
+- `scripts/load-test.mjs` は既定のレート上限に当たる可能性がある
