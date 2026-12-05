@@ -235,3 +235,39 @@ test('回帰B: 判断の送信失敗は却下と区別して説明する', async
   await expect(thought).toContainText('却下ではありません', { timeout: 30_000 });
   await expect(thought).not.toContainText('承認されなかった');
 });
+
+async function asManagerIdentity(page: Page) {
+  await page.route('**/cdn-cgi/access/get-identity', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'manager@example.com' }),
+    }),
+  );
+}
+
+test('回帰C: 統制画面はサーバの監査記録のみを表示し、サーバ検証を使う', async ({ page }) => {
+  await asManagerIdentity(page);
+  await login(page);
+  // ロール切替は以前クライアント独自の監査レコードを追加していた操作
+  await page.locator('#roleBtn').click();
+  await page.locator('#roleMenu .ritem[data-r="it"]').click();
+  await page.locator('#nav .nb[data-pg="governance"]').click();
+  await expect(page.locator('#audTbl tbody tr').first()).toBeVisible();
+  await expect(page.locator('#chT')).toBeDisabled();
+  await expect(page.locator('#sasTamperNote')).toContainText('実データモードでは使えません');
+
+  const verifyRequest = page.waitForRequest('**/api/audit/verify');
+  await page.locator('#chV').click();
+  await verifyRequest;
+  await expect(page.locator('#chainRes')).toContainText('サーバ検証OK');
+  await expect(page.locator('#chainRes')).not.toContainText('改ざんを検知');
+
+  const hashes = await page.evaluate(() =>
+    (window as unknown as { __SAS_APP: { AUD: Array<{ hash: string }> } }).__SAS_APP.AUD.map(
+      (e) => e.hash,
+    ),
+  );
+  expect(hashes.length).toBeGreaterThan(0);
+  expect(hashes.every((h) => /^[0-9a-f]{64}$/.test(h))).toBe(true);
+});

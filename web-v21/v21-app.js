@@ -607,7 +607,7 @@ setInterval(()=>{if(AG.running&&!AG.paused)$('#mTime').textContent=((performance
 /* ---------- audit (hash chain) ---------- */
 const AUD=[];let prevHash='GENESIS';
 function fnv(s){let h1=0x811c9dc5,h2=0x9747b28c;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1^=c;h1=Math.imul(h1,0x01000193)>>>0;h2^=c;h2=Math.imul(h2,0x5bd1e995)>>>0;h2^=h2>>>13}return(h1>>>0).toString(16).padStart(8,'0')+(h2>>>0).toString(16).padStart(8,'0')}
-function audit(actor,type,detail){const e={seq:AUD.length+1,ts:new Date().toISOString(),actor,type,detail,prev:prevHash};e.hash=fnv(JSON.stringify(e));prevHash=e.hash;AUD.push(e);SAS.emit('audit',e);
+function audit(actor,type,detail){if(window.__SAS_REAL__)return;/* 実データモードの監査はサーバ記録のみ */const e={seq:AUD.length+1,ts:new Date().toISOString(),actor,type,detail,prev:prevHash};e.hash=fnv(JSON.stringify(e));prevHash=e.hash;AUD.push(e);SAS.emit('audit',e);
   const col=actor.startsWith('AI:Claude')?'#f0956a':actor.startsWith('AI:OpenAI')?'#36d6ad':actor==='HUMAN'?'#3ee07f':'#9fb0d8';const short=actor==='HUMAN'?'人':actor==='SYSTEM'?'SYS':actor.replace('AI:','');
   const d=document.createElement('div');d.className='au';d.style.setProperty('--c',col);d.innerHTML=`<span class="t">${nowStr()}</span><span class="a" style="color:${col}">${short}</span><span>${esc(type)}：${esc(detail)}</span><span class="h">#${e.seq} ${e.hash}</span>`;
   const l=$('#audList');l.prepend(d);while(l.children.length>150)l.lastChild.remove();$('#nAud').textContent=AUD.length}

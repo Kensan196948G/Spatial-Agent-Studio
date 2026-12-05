@@ -352,6 +352,81 @@
     }
   }
 
+  /* 統制画面：実データモードではサーバの記録だけを表示し、検証もサーバに任せる。 */
+  function renderGovAudit() {
+    const box = $('#gAud');
+    if (!box) return;
+    // state.audit は seq の降順。直近36件を古い順に並べる。
+    const rows = state.audit
+      .slice(0, 36)
+      .reverse()
+      .map(
+        (e) =>
+          `<tr data-seq="${e.seq}"><td class="mono">${e.seq}</td><td class="mono">${esc(new Date(e.ts).toLocaleTimeString('ja-JP', { hour12: false }))}</td><td style="font-size:11px">${esc(e.actor)}</td><td class="mono">${esc(e.type)}</td><td style="font-size:11px;max-width:300px">${esc(e.detail)}</td><td class="mono">${esc(shortHash(e.prev))} → ${esc(shortHash(e.hash))}</td></tr>`,
+      )
+      .join('');
+    box.innerHTML = `<table class="tbl" id="audTbl"><thead><tr><th>#</th><th>時刻</th><th>主体</th><th>種別</th><th>内容</th><th>ハッシュ（前 → 自）</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  async function reloadGovAudit() {
+    const res = await api('/audit');
+    applyAudit(res.events || [], res.verify || null);
+    renderGovAudit();
+  }
+
+  async function verifyServerChain() {
+    const out = $('#chainRes');
+    if (!out) return;
+    out.innerHTML = '<span style="color:var(--cy)">サーバで検証中…</span>';
+    try {
+      await reloadGovAudit();
+      const { verify } = await api('/audit/verify');
+      state.verify = verify;
+      $$('#audTbl tbody tr').forEach((tr) => {
+        tr.className = !verify.ok && Number(tr.dataset.seq) >= verify.firstBadSeq ? 'ng' : 'ok';
+      });
+      out.innerHTML = verify.ok
+        ? `<span style="color:var(--gr)">サーバ検証OK：${Number(verify.checked)}件すべて整合（SHA-256）</span>`
+        : `<span style="color:var(--rd)">サーバ検証NG：seq ${Number(verify.firstBadSeq)} でハッシュ不整合</span>`;
+    } catch (err) {
+      out.innerHTML = `<span style="color:var(--am)">検証できませんでした（整合性は未確認）：${esc(err.message || '')}</span>`;
+    }
+  }
+
+  function useServerAuditOnGovernance() {
+    const page = A.P.governance;
+    const init = page.init;
+    const refresh = page.refresh;
+    page.init = () => {
+      init.call(page);
+      const verifyButton = $('#chV');
+      if (verifyButton) {
+        const fresh = verifyButton.cloneNode(true); // 画面内ハッシュ検証のリスナーを外す
+        verifyButton.replaceWith(fresh);
+        fresh.addEventListener('click', verifyServerChain);
+      }
+      const tamper = $('#chT');
+      const out = $('#chainRes');
+      if (!tamper || !out) return;
+      const reason =
+        '「改ざんを試す」は実データモードでは使えません（サーバの監査ログは追記専用で、書き換えできません）。';
+      tamper.disabled = true;
+      tamper.title = reason;
+      const note = document.createElement('div');
+      note.id = 'sasTamperNote';
+      note.style.cssText = 'font-size:11px;color:var(--tx3);margin-bottom:8px';
+      note.textContent = reason;
+      out.after(note);
+    };
+    page.refresh = () => {
+      refresh.call(page);
+      renderGovAudit();
+      reloadGovAudit().catch((err) => {
+        A.toast(`監査ログを再読込できませんでした：${err.message || ''}`, 'alert', '#ffb547', 5000);
+      });
+    };
+  }
+
   function updateBadge() {
     const n = state.approvals.filter((a) => a.status === 'pending').length;
     const b = $('#apBadge');
@@ -1252,6 +1327,7 @@
       demoOnly: isDemoOnly,
     };
     markDemoOnlyTasks();
+    useServerAuditOnGovernance();
     window.SAS.on('ready', () => setTimeout(afterBoot, 120));
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
