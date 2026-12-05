@@ -203,6 +203,8 @@ async function runAsbuiltUntilApproval(page: Page) {
   await page.locator('#nav .nb[data-pg="viewer"]').click();
   await page.locator('.task[data-sc="asbuilt"]').click();
   await expect(page.locator('#mApprove')).toHaveClass(/show/, { timeout: 150_000 });
+  // サーバに登録される業務の承認には「デモのみ」を表示しない
+  await expect(page.locator('#sasApDemo')).toBeHidden();
 }
 
 test('回帰B: 承認待ち中の停止は却下せず保留（pending）にする', async ({ page }) => {
