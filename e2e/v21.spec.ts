@@ -696,6 +696,11 @@ test('ホームは模擬通知ではなく監査記録を表示し、サンプ�
   await expect(page.locator('#sites')).not.toContainText('アラート');
   await expect(page.locator('#kpis')).toContainText('削減時間（仮係数の試算）');
   await expect(page.locator('#roleCard')).toContainText('（模擬）');
+  // 監査ログ画面を持たないロールには、記録の内容を出さない。
+  await page.locator('#roleBtn').click();
+  await page.locator('#roleMenu .ritem[data-r="field"]').click();
+  await expect(feed).toContainText('このロールでは表示しません');
+  await expect(feed.locator('.fi')).toHaveCount(0);
 });
 
 /* ---- 停止・保留の直前の実際の競合と、状態を取得できない場合 ---- */

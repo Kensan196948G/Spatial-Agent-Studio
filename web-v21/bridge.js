@@ -1152,6 +1152,11 @@
     const feed = $('#feed');
     if (!feed) return;
     setChartTitle(feed, 'bell', '最近の操作記録（監査ログ）');
+    // 監査ログ画面を持たないロールには、ホームでも記録の内容を表示しない。
+    if (!A.ROLE.defs[A.ROLE.cur].pages.includes('audit')) {
+      feed.innerHTML = '<div class="empty">監査ログはこのロールでは表示しません</div>';
+      return;
+    }
     feed.innerHTML = state.audit.length
       ? state.audit
           .slice(0, 14)

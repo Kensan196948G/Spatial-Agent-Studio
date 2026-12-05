@@ -220,6 +220,7 @@ scripts/release.sh prod <commit>
    ```
 
    `release.sh` の実行後であれば、冒頭の `stage=staging target=… rollback=<SHA>` の `rollback` が `OLD` です。
+   ただし同じ SHA で再実行した後は `rollback` が `target` と同じになるため、`OLD` には使えません。
    完了時と失敗時には、次の形の切り戻しコマンドが表示されます。表示された場合はそれを使います。
 
 2. 切り戻す（開始時刻を記録する）。
@@ -318,7 +319,7 @@ systemctl --user daemon-reload
 systemctl --user restart spatial-agent-studio.service
 ```
 
-Staging のスモーク（すべて満たしてから本番へ進みます）：
+Staging のスモーク（すべて満たしてから本番へ進みます。再起動直後は health が返るまで数秒かかります）：
 
 ```bash
 systemctl --user is-active spatial-agent-studio.service
