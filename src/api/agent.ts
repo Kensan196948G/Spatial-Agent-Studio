@@ -7,7 +7,12 @@
  * UI上でも「AI（デモ）」と明示します。
  */
 
-import { crossSection, deviationStats, embankmentBalance, safetyScan } from '../shared/measurements';
+import {
+  crossSection,
+  deviationStats,
+  embankmentBalance,
+  safetyScan,
+} from '../shared/measurements';
 import type { SiteModel } from '../shared/terrain';
 import type {
   OverlaySpec,
@@ -104,15 +109,13 @@ function asbuilt(site: AgentSite): BuiltRun {
     {
       index: 1,
       phase: 'perceive',
-      message:
-        '盛土の範囲と設計面を確認しました。人物は匿名ID（W-01〜W-03）と位置のみで扱います。',
+      message: '盛土の範囲と設計面を確認しました。人物は匿名ID（W-01〜W-03）と位置のみで扱います。',
       action: { type: 'overlays', overlays },
     },
     {
       index: 2,
       phase: 'reason',
-      message:
-        '設計面との差分を0.5mグリッドで評価し、規格値±0.20mに対する合格率を計算します。',
+      message: '設計面との差分を0.5mグリッドで評価し、規格値±0.20mに対する合格率を計算します。',
       action: { type: 'layer', layer: 'design', on: true },
     },
     {

@@ -44,7 +44,9 @@ const jwksCache = new Map<string, { keys: Jwk[]; fetchedAt: number }>();
 const JWKS_TTL_MS = 60 * 60 * 1000;
 
 function decodeSegment(segment: string): unknown {
-  const json = Buffer.from(segment.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  const json = Buffer.from(segment.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(
+    'utf8',
+  );
   return JSON.parse(json);
 }
 
@@ -59,10 +61,12 @@ async function loadKeys(config: AccessJwtConfig): Promise<Jwk[]> {
     const res = await fetch(`${config.teamDomain.replace(/\/$/, '')}/cdn-cgi/access/certs`, {
       signal: controller.signal,
     });
-    if (!res.ok) throw new AccessJwtError('ACCESS_JWKS_UNAVAILABLE', 'Access の公開鍵を取得できません');
+    if (!res.ok)
+      throw new AccessJwtError('ACCESS_JWKS_UNAVAILABLE', 'Access の公開鍵を取得できません');
     const body = (await res.json()) as { keys?: Jwk[] };
     const keys = Array.isArray(body.keys) ? body.keys : [];
-    if (!keys.length) throw new AccessJwtError('ACCESS_JWKS_UNAVAILABLE', 'Access の公開鍵が空です');
+    if (!keys.length)
+      throw new AccessJwtError('ACCESS_JWKS_UNAVAILABLE', 'Access の公開鍵が空です');
     jwksCache.set(config.teamDomain, { keys, fetchedAt: Date.now() });
     return keys;
   } finally {
@@ -87,7 +91,8 @@ export async function verifyAccessJwt(
   } catch {
     throw new AccessJwtError('ACCESS_JWT_MALFORMED', 'JWTを復号できません');
   }
-  if (header.alg !== 'RS256') throw new AccessJwtError('ACCESS_JWT_ALG', 'RS256以外は受け付けません');
+  if (header.alg !== 'RS256')
+    throw new AccessJwtError('ACCESS_JWT_ALG', 'RS256以外は受け付けません');
 
   const keys = await loadKeys(config);
   const candidates = header.kid ? keys.filter((k) => k.kid === header.kid || !k.kid) : keys;

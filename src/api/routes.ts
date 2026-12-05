@@ -83,7 +83,12 @@ function sendError(
   return reply.code(status).send({ error: { code, message } });
 }
 
-async function audit(pool: Pool, actor: string, type: string, detail: string): Promise<AuditEvent | null> {
+async function audit(
+  pool: Pool,
+  actor: string,
+  type: string,
+  detail: string,
+): Promise<AuditEvent | null> {
   const client = await pool.connect();
   try {
     return await appendAudit(client, actor, type, detail);
@@ -233,7 +238,10 @@ function mapRunRow(
     task: row.task,
     status: row.status,
     createdBy: { name: row.requested_by_name, role: row.requested_by_role },
-    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : new Date(row.created_at).toISOString(),
+    createdAt:
+      row.created_at instanceof Date
+        ? row.created_at.toISOString()
+        : new Date(row.created_at).toISOString(),
     result: row.result,
     steps: row.steps,
     approval,
@@ -278,7 +286,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
-      return sendError(reply, 400, 'INVALID_BODY', 'メールアドレスとパスワードを入力してください。');
+      return sendError(
+        reply,
+        400,
+        'INVALID_BODY',
+        'メールアドレスとパスワードを入力してください。',
+      );
     }
     const { email, password } = parsed.data;
     // 本番ではデモアカウント（@example.com）のパスワードログインを無効化する
@@ -294,7 +307,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const key = attemptKey(req, email);
     if (tooManyAttempts(key)) {
       await audit(pool, 'SYSTEM', 'LOGIN_THROTTLED', `試行回数超過: ${email}`);
-      return sendError(reply, 429, 'TOO_MANY_ATTEMPTS', '試行回数が上限に達しました。10分後に再試行してください。');
+      return sendError(
+        reply,
+        429,
+        'TOO_MANY_ATTEMPTS',
+        '試行回数が上限に達しました。10分後に再試行してください。',
+      );
     }
 
     const result = await pool.query<{
@@ -310,7 +328,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (!row || !verifyPassword(password, row.password_hash)) {
       recordFailure(key);
       await audit(pool, 'SYSTEM', 'LOGIN_FAILED', `認証失敗: ${email.toLowerCase()}`);
-      return sendError(reply, 401, 'INVALID_CREDENTIALS', 'メールアドレスまたはパスワードが正しくありません。');
+      return sendError(
+        reply,
+        401,
+        'INVALID_CREDENTIALS',
+        'メールアドレスまたはパスワードが正しくありません。',
+      );
     }
     loginAttempts.delete(key);
     const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours);
@@ -357,7 +380,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (config.requireAccessJwt) {
       const jwtConfig = config.accessJwt;
       if (!jwtConfig) {
-        return sendError(reply, 503, 'ACCESS_JWT_NOT_CONFIGURED', 'Access JWT の設定がありません。');
+        return sendError(
+          reply,
+          503,
+          'ACCESS_JWT_NOT_CONFIGURED',
+          'Access JWT の設定がありません。',
+        );
       }
       const token = req.headers['cf-access-jwt-assertion'];
       if (!token || Array.isArray(token)) {
@@ -374,7 +402,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     } else {
       // 互換モード（プレビュー/開発）。本番では SAS_ACCESS_EMAIL_LOGIN=false で無効化する。
       if (!config.accessEmailLogin) {
-        await audit(pool, 'SYSTEM', 'ACCESS_EMAIL_LOGIN_DISABLED', 'Accessメールログインは無効です');
+        await audit(
+          pool,
+          'SYSTEM',
+          'ACCESS_EMAIL_LOGIN_DISABLED',
+          'Accessメールログインは無効です',
+        );
         return sendError(
           reply,
           503,
@@ -399,7 +432,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       );
     }
     // 現場担当者のみ staff（承認不可）。それ以外は manager 相当のデモアカウントを使う。
-    const accountEmail = roles.every((r) => r === 'field') ? 'staff@example.com' : 'manager@example.com';
+    const accountEmail = roles.every((r) => r === 'field')
+      ? 'staff@example.com'
+      : 'manager@example.com';
     const result = await pool.query<{
       id: string;
       email: string;
@@ -479,7 +514,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     const parsed = runSchema.safeParse(req.body);
     if (!parsed.success) {
-      return sendError(reply, 400, 'INVALID_BODY', 'task は asbuilt または safety を指定してください。');
+      return sendError(
+        reply,
+        400,
+        'INVALID_BODY',
+        'task は asbuilt または safety を指定してください。',
+      );
     }
     const user = req.user as User;
     const { id } = req.params as { id: string };
@@ -496,13 +536,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         `INSERT INTO runs (site_id, task, status, requested_by, result, steps)
          VALUES ($1, $2, 'completed', $3, $4, $5)
          RETURNING id, created_at`,
-        [
-          site.id,
-          task,
-          user.id,
-          JSON.stringify(built.result),
-          JSON.stringify(built.steps),
-        ],
+        [site.id, task, user.id, JSON.stringify(built.result), JSON.stringify(built.steps)],
       );
       const runRow = runResult.rows[0]!;
       const approvalResult = await client.query<{
@@ -630,7 +664,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const query = req.query as { status?: string };
     const status = query.status ?? 'pending';
     if (!['pending', 'approved', 'rejected', 'all'].includes(status)) {
-      return sendError(reply, 400, 'INVALID_QUERY', 'status は pending/approved/rejected/all です。');
+      return sendError(
+        reply,
+        400,
+        'INVALID_QUERY',
+        'status は pending/approved/rejected/all です。',
+      );
     }
     const result =
       status === 'all'
@@ -644,7 +683,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/approvals/:id', { preHandler: guard }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    if (!isUuid(id)) return sendError(reply, 404, 'APPROVAL_NOT_FOUND', '承認依頼が見つかりません。');
+    if (!isUuid(id))
+      return sendError(reply, 404, 'APPROVAL_NOT_FOUND', '承認依頼が見つかりません。');
     const approval = await loadApprovalById(pool, id);
     if (!approval) return sendError(reply, 404, 'APPROVAL_NOT_FOUND', '承認依頼が見つかりません。');
     return { approval };
@@ -656,16 +696,27 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     const parsed = decisionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return sendError(reply, 400, 'INVALID_BODY', 'decision は approve または reject を指定してください。');
+      return sendError(
+        reply,
+        400,
+        'INVALID_BODY',
+        'decision は approve または reject を指定してください。',
+      );
     }
     const user = req.user as User;
     const { id } = req.params as { id: string };
-    if (!isUuid(id)) return sendError(reply, 404, 'APPROVAL_NOT_FOUND', '承認依頼が見つかりません。');
+    if (!isUuid(id))
+      return sendError(reply, 404, 'APPROVAL_NOT_FOUND', '承認依頼が見つかりません。');
     const { decision, note } = parsed.data;
 
     if (!user.canApprove) {
       await audit(pool, `HUMAN:${user.name}`, 'DENY', `承認権限なし: approval ${id}`);
-      return sendError(reply, 403, 'FORBIDDEN', '承認・却下は現場代理人（承認権限あり）のみ実行できます。');
+      return sendError(
+        reply,
+        403,
+        'FORBIDDEN',
+        '承認・却下は現場代理人（承認権限あり）のみ実行できます。',
+      );
     }
 
     const client = await pool.connect();
@@ -717,10 +768,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           `${row.title} / ${row.site_name}${note ? ` / メモ: ${note}` : ''}`,
         );
         await appendAudit(client, 'SYSTEM', 'REPORT_CREATED', `${row.title} / report ${reportId}`);
-        const reportRow = await client.query<ReportRow>(
-          `${REPORT_SELECT} WHERE r.id = $1`,
-          [reportId],
-        );
+        const reportRow = await client.query<ReportRow>(`${REPORT_SELECT} WHERE r.id = $1`, [
+          reportId,
+        ]);
         report = reportRow.rows[0] ? mapReport(reportRow.rows[0]) : null;
       } else {
         await appendAudit(
@@ -743,7 +793,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   });
 
   // ---------- reports ----------
-  app.get('/api/reports', { preHandler: guard }, async () => ({ reports: await loadReports(pool) }));
+  app.get('/api/reports', { preHandler: guard }, async () => ({
+    reports: await loadReports(pool),
+  }));
 
   // ---------- audit ----------
   app.get('/api/audit', { preHandler: guard }, async (req) => {

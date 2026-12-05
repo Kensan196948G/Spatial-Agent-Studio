@@ -1,9 +1,4 @@
-import type {
-  CrossSection,
-  DeviationStats,
-  EmbankmentBalance,
-  SafetyScan,
-} from './measurements';
+import type { CrossSection, DeviationStats, EmbankmentBalance, SafetyScan } from './measurements';
 import type { SiteModel } from './terrain';
 
 export type UserRole = 'manager' | 'staff';

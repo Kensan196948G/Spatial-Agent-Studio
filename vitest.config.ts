@@ -7,8 +7,7 @@ export default defineConfig({
     testTimeout: 20_000,
     hookTimeout: 30_000,
     pool: 'forks',
-    poolOptions: {
-      forks: { singleFork: true },
-    },
+    // API tests share one test database, so files must not run in parallel.
+    fileParallelism: false,
   },
 });

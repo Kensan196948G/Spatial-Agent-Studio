@@ -18,7 +18,12 @@ function BrandMark(): ReactNode {
       </defs>
       <rect width="64" height="64" rx="14" fill="#0b132e" />
       <circle cx="32" cy="32" r="17" fill="none" stroke="url(#brandGrad)" strokeWidth="3" />
-      <path d="M32 15l12 9v16l-12 9-12-9V24z" fill="none" stroke="url(#brandGrad)" strokeWidth="2.4" />
+      <path
+        d="M32 15l12 9v16l-12 9-12-9V24z"
+        fill="none"
+        stroke="url(#brandGrad)"
+        strokeWidth="2.4"
+      />
       <circle cx="32" cy="32" r="4" fill="#38e1ff" />
     </svg>
   );

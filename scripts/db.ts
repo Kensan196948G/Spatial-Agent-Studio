@@ -16,9 +16,7 @@ function loadEnv(): void {
 function databaseUrl(): string {
   // Local development default: peer authentication over the Unix socket as the OS user.
   // Production / shared environments must pass DATABASE_URL explicitly.
-  return (
-    process.env.DATABASE_URL ?? 'postgresql:///spatial_agent_studio?host=/var/run/postgresql'
-  );
+  return process.env.DATABASE_URL ?? 'postgresql:///spatial_agent_studio?host=/var/run/postgresql';
 }
 
 async function withClient<T>(fn: (client: Client) => Promise<T>): Promise<T> {
@@ -115,7 +113,8 @@ async function seed(): Promise<void> {
           id: 'site-b',
           code: 'B-02',
           name: '△△橋 下部工',
-          description: '橋脚基礎の掘削・鉄筋・型枠。週次の出来形確認をAIが下書きします（サンプル）。',
+          description:
+            '橋脚基礎の掘削・鉄筋・型枠。週次の出来形確認をAIが下書きします（サンプル）。',
           status: 'attention',
           cover: 'bridge',
           splatCount: 9420,
@@ -125,7 +124,8 @@ async function seed(): Promise<void> {
           id: 'site-c',
           code: 'C-03',
           name: '□□トンネル 坑口部',
-          description: '坑口法面の変状点検と掘削進捗。点検調書の下書きをAIが作成します（サンプル）。',
+          description:
+            '坑口法面の変状点検と掘削進捗。点検調書の下書きをAIが作成します（サンプル）。',
           status: 'idle',
           cover: 'tunnel',
           splatCount: 7310,
@@ -145,7 +145,8 @@ async function seed(): Promise<void> {
           id: 'site-e',
           code: 'E-05',
           name: '海岸堤防 嵩上げ工事',
-          description: '堤防の嵩上げと護岸補強。潮位・重機離隔を含む下書きをAIが作成します（サンプル）。',
+          description:
+            '堤防の嵩上げと護岸補強。潮位・重機離隔を含む下書きをAIが作成します（サンプル）。',
           status: 'attention',
           cover: 'embankment',
           splatCount: 8650,
@@ -212,9 +213,16 @@ async function seed(): Promise<void> {
         }
       }
 
-      const auditCount = await client.query<{ c: string }>('SELECT count(*)::text AS c FROM audit_events');
+      const auditCount = await client.query<{ c: string }>(
+        'SELECT count(*)::text AS c FROM audit_events',
+      );
       if (auditCount.rows[0]?.c === '0') {
-        await appendAudit(client, 'SYSTEM', 'SEED', 'デモデータ初期化（現場3件・ユーザー2名・監査連鎖の起点）');
+        await appendAudit(
+          client,
+          'SYSTEM',
+          'SEED',
+          'デモデータ初期化（現場3件・ユーザー2名・監査連鎖の起点）',
+        );
         console.log('[db] seeded initial audit event');
       }
 
@@ -258,7 +266,13 @@ async function verify(): Promise<void> {
       counts[t] = Number(count.rows[0]?.c ?? 0);
     }
     const chain = await verifyAuditChain(client);
-    console.log(JSON.stringify({ tables: tables.rows.map((r) => r.table_name), counts, audit: chain }, null, 2));
+    console.log(
+      JSON.stringify(
+        { tables: tables.rows.map((r) => r.table_name), counts, audit: chain },
+        null,
+        2,
+      ),
+    );
     if (!chain.ok) {
       process.exitCode = 1;
     }

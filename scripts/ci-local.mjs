@@ -42,12 +42,15 @@ if (!/^[0-9a-f]{7,40}$/.test(sha)) {
 }
 
 const steps = [
+  { name: 'format', script: 'format:check', timeout: 120_000 },
   { name: 'typecheck', script: 'typecheck', timeout: 120_000 },
   { name: 'lint', script: 'lint', timeout: 120_000 },
   { name: 'unit', script: 'test:unit', timeout: 120_000 },
   { name: 'api-integration', script: 'test:api', timeout: 180_000 },
   { name: 'e2e', script: 'test:e2e', timeout: 300_000 },
   { name: 'secret-scan', script: 'secret-scan', timeout: 120_000 },
+  // Merge gate: no unresolved high / critical advisories (dev dependencies included).
+  { name: 'dependency-audit', script: 'audit:high', timeout: 120_000 },
 ];
 
 const startedAt = new Date().toISOString();
@@ -89,7 +92,7 @@ for (const step of steps) {
 const state = failedStep ? 'failure' : 'success';
 const description = failedStep
   ? `failed: ${failedStep}`.slice(0, 140)
-  : 'typecheck/lint/unit/api/e2e/secret-scan passed'.slice(0, 140);
+  : 'format/typecheck/lint/unit/api/e2e/secret-scan/audit passed'.slice(0, 140);
 const targetUrl = `https://github.com/${repo}/commit/${sha}`;
 const finishedAt = new Date().toISOString();
 

@@ -61,8 +61,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => null)) as
-    | (T & { error?: { code?: string; message?: string } })
-    | null;
+    (T & { error?: { code?: string; message?: string } }) | null;
   if (!res.ok) {
     const message = data?.error?.message ?? `通信エラー（HTTP ${res.status}）`;
     const code = data?.error?.code ?? 'HTTP_ERROR';

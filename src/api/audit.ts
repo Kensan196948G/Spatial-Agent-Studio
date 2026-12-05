@@ -69,7 +69,9 @@ export async function verifyAuditChain(client: AuditClient): Promise<AuditVerify
     prev_hash: string;
     hash: string;
     created_at: Date;
-  }>('SELECT seq, actor, type, detail, prev_hash, hash, created_at FROM audit_events ORDER BY seq ASC');
+  }>(
+    'SELECT seq, actor, type, detail, prev_hash, hash, created_at FROM audit_events ORDER BY seq ASC',
+  );
 
   let prevHash = 'GENESIS';
   for (const row of res.rows) {

@@ -439,9 +439,11 @@ describe('Spatial Agent Studio API', () => {
         email: 'jwt-user@example.org',
         exp: Math.floor(Date.now() / 1000) + 300,
       });
-      const signature = sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString(
-        'base64url',
-      );
+      const signature = sign(
+        'RSA-SHA256',
+        Buffer.from(`${header}.${payload}`),
+        privateKey,
+      ).toString('base64url');
       const origin = { origin: 'https://spatial-agent-studio-preview.pages.dev' };
 
       const ok = await jwtApp.inject({
