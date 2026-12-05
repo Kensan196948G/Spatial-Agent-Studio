@@ -23,6 +23,7 @@ const config = loadConfig({
   accessRoles: {
     'manager@example.com': ['agent', 'hq', 'it'],
     'staff@example.com': ['field'],
+    'office@example.com': ['hq', 'it'],
   },
   accessRoleDomains: { 'example.org': ['field'] },
 });
@@ -351,6 +352,25 @@ describe('Spatial Agent Studio API', () => {
     });
     expect(byDomain.statusCode).toBe(200);
     expect(byDomain.json().roles).toEqual(['field']);
+  });
+
+  it('does not grant approval rights to hq / it assignments without the agent role', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/access',
+      payload: { email: 'office@example.com' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().roles).toEqual(['hq', 'it']);
+    expect(res.json().user.canApprove).toBe(false);
+
+    const decision = await app.inject({
+      method: 'POST',
+      url: '/api/approvals/00000000-0000-4000-8000-000000000000/decision',
+      headers: { authorization: `Bearer ${res.json().token}` },
+      payload: { decision: 'approve' },
+    });
+    expect(decision.statusCode).toBe(403);
   });
 
   it('exposes system info for the settings screen without leaking addresses', async () => {

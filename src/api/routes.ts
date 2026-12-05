@@ -445,10 +445,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         'このアカウントにはロールが割り当てられていません。管理者に連絡してください。',
       );
     }
-    // 現場担当者のみ staff（承認不可）。それ以外は manager 相当のデモアカウントを使う。
-    const accountEmail = roles.every((r) => r === 'field')
-      ? 'staff@example.com'
-      : 'manager@example.com';
+    // 承認できるのは現場代理人（agent）だけ。hq / it のみの割当には承認権限を付けない。
+    const accountEmail = roles.includes('agent') ? 'manager@example.com' : 'staff@example.com';
     const result = await pool.query<{
       id: string;
       email: string;
