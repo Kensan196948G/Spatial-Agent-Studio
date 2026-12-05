@@ -11,7 +11,8 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const root = process.cwd();
-const out = join(root, 'dist', 'web');
+// リリース時は配信中の dist/web を壊さないよう、別ディレクトリへ出力して差し替える。
+const out = process.env.SAS_BUILD_OUT ?? join(root, 'dist', 'web');
 const src = join(root, 'web-v21');
 const apiBase = (process.env.SAS_API_BASE ?? process.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 

@@ -64,12 +64,15 @@ npx wrangler pages deploy <前の配備ディレクトリ> --project-name spatia
 # もしくはダッシュボードで該当デプロイを「Rollback」
 ```
 
-**API（コード）**：直前の正常コミットへ戻して再起動。
+**API（コード）**：`scripts/release.sh` が表示した切り戻しコマンドを実行します（[deploy.md §2.8](../deploy.md)）。
+`git checkout <commit>` は detached HEAD になるため使いません。手動の場合は次のとおりです。
 
 ```bash
-git log --oneline -5
-git checkout <正常コミット>
-systemctl --user restart spatial-agent-studio.service
+cd /home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+git reset --keep <直前の正常な main の commit>
+env -u NODE_ENV pnpm install --frozen-lockfile --prod=false
+systemctl --user restart spatial-agent-studio-prod.service spatial-agent-studio.service
+curl -s http://127.0.0.1:7460/api/health
 ```
 
 **DB**：直近バックアップから復元（破壊的操作のため**人の判断**）。

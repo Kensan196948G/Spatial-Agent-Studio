@@ -147,9 +147,16 @@ Staging WebUI は **別の worktree** でビルドして配備します（§2）
 scripts/release.sh prod <commit>
 ```
 
-スクリプトは、main へのマージ確認 → DBバックアップ → fast-forward → migrate → （本番のみ）ビルド →
-API再起動 → health・監査連鎖・`sas-commit` の確認を行い、最後に切り戻しコマンドを表示します。
-migration は追加のみのため、コードの切り戻し時も残して問題ありません。
+スクリプトは、main へのマージ確認 → DBバックアップ → fast-forward → migrate → （本番のみ）別ディレクトリへ
+ビルドして差し替え → API再起動 → health・監査連鎖・`sas-commit` の確認を行います。失敗時と完了時に
+切り戻しコマンドを表示します。
+
+- 切り戻し先は `~/.local/state/spatial-agent-studio/release/prod.sha` です。無い初回は
+  `PREVIOUS=<稼働中の main の commit>` を指定します。
+- 本番は、同じ commit の Staging 実行が成功している場合だけ進みます。
+- 両 API は同じ checkout を使うため、staging の後は間を空けずに prod を実行してください
+  （間に本番が再起動すると、未 migrate のまま新コードで起動します）。
+- migration は追加のみのため、コードの切り戻し時も残して問題ありません。
 
 ---
 
