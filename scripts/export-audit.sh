@@ -4,6 +4,8 @@
 # 出力: ~/.local/share/spatial-agent-studio/audit-exports/audit-<DB>-<UTC>.csv + .sha256
 # 保持: 365世代（AUDIT_KEEP で変更可）。DBへは SELECT のみ（書込みなし）。
 set -euo pipefail
+# 監査ログには入力されたメールアドレス等が含まれるため、所有者のみ読めるようにする。
+umask 077
 
 DB="${1:-spatial_agent_studio_preview}"
 KEEP="${AUDIT_KEEP:-365}"
@@ -11,6 +13,7 @@ OUT_DIR="${AUDIT_OUT_DIR:-$HOME/.local/share/spatial-agent-studio/audit-exports}
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 FILE="$OUT_DIR/audit-${DB}-${STAMP}.csv"
 mkdir -p "$OUT_DIR"
+chmod 700 "$OUT_DIR"
 
 psql -v ON_ERROR_STOP=1 -d "$DB" -c "\copy (
   SELECT seq, created_at, actor, type, detail, prev_hash, hash

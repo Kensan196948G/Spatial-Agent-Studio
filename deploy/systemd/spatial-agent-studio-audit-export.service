@@ -1,0 +1,10 @@
+[Unit]
+Description=Spatial Agent Studio — staging audit log export (daily)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
+UMask=0077
+ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/export-audit.sh spatial_agent_studio_preview
+Nice=10
