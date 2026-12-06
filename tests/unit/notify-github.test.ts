@@ -11,6 +11,7 @@ const TITLE = `[監視] ${UNIT} が失敗`;
 // gh の代わり。引数を NUL 区切り・呼び出しを RS(\\x1e) 区切りで記録し、決まった応答を返す。
 // FAKE_FAIL に "create" などの操作名を入れると、その操作だけ失敗する。
 const FAKE_GH = `#!/usr/bin/env bash
+if [ -n "\${GITHUB_TOKEN:-}\${GH_TOKEN:-}" ]; then echo token >> "$FAKE_LOG.env"; fi
 { printf '%s\\0' "$@"; printf '\\036'; } >> "$FAKE_LOG"
 op="$1 $2"
 case " \${FAKE_FAIL:-} " in *" $2 "*|*" all "*) exit 1 ;; esac
@@ -272,6 +273,12 @@ describe('scripts/notify-github.sh', () => {
     age(60);
     run('exit-code', { SAS_ALERT_COMMENT_INTERVAL: '0' });
     expect(ops().at(-1)).toBe('issue comment');
+  });
+
+  it('ignores GITHUB_TOKEN / GH_TOKEN from the environment and uses the stored gh login', () => {
+    run('exit-code', { GITHUB_TOKEN: 'x', GH_TOKEN: 'y' });
+    expect(ops()).toContain('issue create');
+    expect(existsSync(`${log}.env`)).toBe(false);
   });
 
   it('does nothing on success when no issue is open', () => {
