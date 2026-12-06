@@ -116,8 +116,8 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 ```
 
 - タイマー：`deploy/systemd/spatial-agent-studio-health.{service,timer}`（OnBoot+2min / 5分ごと）。
-- 通知：監視ジョブ8件（Staging の health・backup・verify-backup・audit-deps・audit-export、
-  本番の health-prod・backup-prod・verify-backup-prod）は、`ExecStopPost=-…/scripts/notify-github.sh %n` で
+- 通知：監視ジョブ9件（Staging の health・backup・verify-backup・audit-deps・audit-export、
+  本番の health-prod・backup-prod・verify-backup-prod・audit-export-prod）は、`ExecStopPost=-…/scripts/notify-github.sh %n` で
   結果を GitHub Issue（ラベル `ops-alert`）へ通知する。
   - 失敗：Issue を1件起票する。続く失敗は回数だけ数え、コメントは間隔を倍々に広げる（1時間→2時間→…最大24時間）。
   - 回復：最後の失敗から15分以上たって成功したら、回復のコメントを付けて閉じる（短い間隔の失敗と成功では閉じない）。
@@ -192,7 +192,19 @@ clone 後に `env -u NODE_ENV pnpm install --frozen-lockfile --prod=false` を�
 worktree から実行してください（旧版は `staging` でもメイン checkout を進めます）。
 `<commit>` には SHA を指定します（専用 clone のローカル `main` は更新されません）。
 監査ログの書き出しは `~/.local/share/spatial-agent-studio/audit-exports/`（所有者のみ、365世代）。
-本番の監査ログの定期書き出しは、保存方針の承認が必要なため未設定です。
+本番の監査ログも毎日 03:40（±5分）に同じ場所へ書き出します（承認事項5。365世代、`audit-<DB>-<UTC>.csv` と `.sha256`）。
+
+```bash
+cp deploy/systemd/spatial-agent-studio-audit-export-prod.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now spatial-agent-studio-audit-export-prod.timer
+systemctl --user start spatial-agent-studio-audit-export-prod.service   # 初回を手で実行して確認
+```
+
+- 本番の書き出しには、Access の本人ID（仮名ID）と、パスワードログイン失敗時に入力されたメール（本番では無効）が含まれます。
+  所有者のみ読めるディレクトリ（0700）・ファイル（umask 077）に置き、外部へは複製しません（ホストの故障で失われる点はバックアップと同じ）。
+- 失敗すると GitHub Issue（`ops-alert`）で通知され、`ops-status.sh` も最新が36時間より古いと NG にします。
+- 止める場合：`systemctl --user disable --now spatial-agent-studio-audit-export-prod.timer`。書き出し済みの CSV は手で削除します。
 
 > **注意**：本番はメイン checkout を直接実行します。そこで `pnpm build` / `test:e2e` / `ci:local` / `dev` を
 > 手で実行すると、未リリースのUIが本番に出ます。ビルドと検証は別の worktree で行ってください。

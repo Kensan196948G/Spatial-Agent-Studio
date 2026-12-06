@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily production audit log export for Spatial Agent Studio
+
+[Timer]
+# 本番バックアップ（03:20）の後、Staging の書き出し（03:30）と重ならない時刻。
+OnCalendar=*-*-* 03:40:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

@@ -51,7 +51,7 @@ else
     detail="$unit active=$state result=$(prop "$unit" Result)"
     if [ "$state" = active ]; then ok "$detail"; else ng "$detail"; fi
   done
-  for job in backup backup-prod audit-export health health-prod verify-backup verify-backup-prod audit-deps; do
+  for job in backup backup-prod audit-export audit-export-prod health health-prod verify-backup verify-backup-prod audit-deps; do
     unit="spatial-agent-studio-${job}.service"
     if [ "$(prop "$unit" LoadState)" != loaded ]; then
       missing "$unit"
@@ -128,6 +128,8 @@ check_latest "staging backup" "$DATA_DIR/backups" 'spatial_agent_studio_preview-
 check_latest "prod backup" "$DATA_DIR/backups" 'spatial_agent_studio_prod-*.dump' 129600
 check_latest "staging audit export" "$DATA_DIR/audit-exports" \
   'audit-spatial_agent_studio_preview-*.csv' 129600
+check_latest "prod audit export" "$DATA_DIR/audit-exports" \
+  'audit-spatial_agent_studio_prod-*.csv' 129600
 
 # 強制終了されたバックアップの書きかけ（60分超）。削除は次回の backup-db.sh が行う。
 partials="$(find "$DATA_DIR/backups" -maxdepth 1 -type f -name '*-????????T??????Z.dump.partial' -mmin +60 \
