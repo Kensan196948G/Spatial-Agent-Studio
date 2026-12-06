@@ -720,12 +720,14 @@
       ['稼働状態', '稼働中', 'checkc', '#3ee07f'],
       ['バージョン', esc(info.version || '—'), 'cube', '#38e1ff'],
       ['稼働時間', esc(fmtUptime(info.uptimeSec)), 'clock', '#8b7bff'],
-      [
-        '監査連鎖',
-        v.ok ? `VERIFIED ${v.checked}件` : 'BROKEN',
-        'shield',
-        v.ok ? '#3ee07f' : '#ff5d6c',
-      ],
+      info.audit === null
+        ? ['監査連鎖', '権限なし', 'lock', '#9fb0d8']
+        : [
+            '監査連鎖',
+            v.ok ? `VERIFIED ${v.checked}件` : 'BROKEN',
+            'shield',
+            v.ok ? '#3ee07f' : '#ff5d6c',
+          ],
     ];
     return items
       .map(
@@ -809,7 +811,7 @@
       <div class="g mt" style="grid-template-columns:1.1fr 1fr">
         <div class="card"><h3>${ic('shield')}監査・セキュリティ<span class="r"><button class="mini" id="stVerify">${ic('refresh')}再検証</button></span></h3>
           <dl class="kv">
-            <dt>ハッシュ連鎖</dt><dd>${v.ok ? `<span style="color:var(--gr)">一致（${v.checked}件）</span>` : `<span style="color:var(--rd)">不一致（seq ${esc(String(v.firstBadSeq))}）</span>`}</dd>
+            <dt>ハッシュ連鎖</dt><dd>${info.audit === null ? '<span style="color:var(--tx3)">このロールでは表示しません</span>' : v.ok ? `<span style="color:var(--gr)">一致（${v.checked}件）</span>` : `<span style="color:var(--rd)">不一致（seq ${esc(String(v.firstBadSeq))}）</span>`}</dd>
             <dt>HEADハッシュ</dt><dd style="word-break:break-all;font-size:11px">${esc(v.headHash || '—')}</dd>
             <dt>追記専用</dt><dd>DBトリガで UPDATE / DELETE を拒否</dd>
             <dt>ハッシュ方式</dt><dd>SHA-256（前ハッシュ＋日時＋主体＋種別＋内容）</dd>

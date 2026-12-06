@@ -887,8 +887,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const user = req.user as User;
     if (user.canViewAudit) return;
     const route = req.routeOptions.url ?? '/api/audit';
-    if (auditDenials.hit(`${user.id}:${route}`).count === 1) {
-      await audit(pool, `HUMAN:${user.name}`, 'DENY', `監査ログの閲覧権限なし: ${route}`);
+    const key = `${user.id}:${route}`;
+    if (auditDenials.hit(key).count === 1) {
+      const recorded = await audit(
+        pool,
+        `HUMAN:${user.name}`,
+        'DENY',
+        `監査ログの閲覧権限なし: ${route}`,
+      );
+      if (!recorded) auditDenials.delete(key); // 記録できなかった場合は次の拒否で記録し直す
     } else {
       req.log.warn({ route }, 'audit view denied (not recorded again within window)');
     }
