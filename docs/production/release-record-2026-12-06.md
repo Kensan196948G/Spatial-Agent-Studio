@@ -181,3 +181,27 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - 残課題:
   - ホスト・ネットワーク・systemd user manager の停止は通知できない（外部からの死活監視は未導入）。
   - `environment.d/99-codex-mcp.conf` の `GITHUB_TOKEN` が無効な点は別ツールの設定のため未対応。
+
+## 承認事項3：DB 接続の最小権限化（#75、ユーザー承認「1. Y」: 2026-12-06）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `24b4ff3`（Staging・本番）。検証した head `3bb3959` と一致した状態でマージ。直前版 `cfe24d5`。
+- 内容: API の DB 接続を superuser（kensan）から最小権限ロール `sas_api`（パスワードなし・peer 認証）へ切り替えた。
+  - 権限は `db/grants/sas_api.sql`（`db:migrate` が毎回適用）。監査ログは参照・追加のみで、更新・削除は権限でも拒否。
+  - 既存の `sas_app`（パスワード付き・preview などの DB 所有者）は最小権限にならないため使わず、変更もしていない。
+- migration: `004_app_role.sql`（ロールの作成のみ）を Staging・本番に適用し、権限を付与した。
+- `ci/local-verify` success（`3bb3959`、全8工程、API 37件・E2E 39件を `sas_api` の権限で実行）。独立レビュー2回、指摘は修正済み。
+- PostgreSQL 設定（退避: `~/.local/state/spatial-agent-studio/pg-backup/20261206T131317/`）:
+  - `pg_ident.conf` に `sas_api kensan sas_api`、`pg_hba.conf` の `local all all peer` の直前に `sas_api` 用の1行を追加し、`pg_reload_conf()`。設定の誤り 0 件。
+  - `sas_api` は Staging・本番 DB に接続でき、それ以外の DB では拒否されることを確認。superuser ではなく、監査ログの UPDATE / DELETE と一時表の作成の権限がないことを確認。
+- Staging: env ファイルの `DATABASE_URL`（旧値、パスワードなし）が unit の値より優先されていたため、退避してその行を無効化。unit を差し替えて再起動し、`sas_api` で接続していることを確認。スモーク 8/8 合格、権限エラーなし。
+- 本番: unit を差し替えて再起動し、`sas_api` で接続していることを確認。health 200（commit 一致）/ UI `sas-commit` 一致 / 誤パスワード・JWT なし・監査APIの未認証は 401 / 公開 URL 302 / unit 3件 active・再起動0回 / エラーログ・権限エラー 0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- バックアップ: `spatial_agent_studio_prod-20261206T041304Z.dump`、`spatial_agent_studio_preview-20261206T041257Z.dump`。
+- 切り戻し（docs/deploy.md §2.11）:
+  - API：退避した unit と Staging の env を書き戻して `daemon-reload` → 再起動（kensan の接続に戻る）。
+  - PostgreSQL 設定：API を戻した後、退避した `pg_hba.conf`・`pg_ident.conf` を書き戻して `pg_reload_conf()`。
+- 未確認: Access でログインした本番画面の操作（OTP ログインが必要）。API の同じ経路は Staging のスモークで確認済み。
+- 残課題:
+  - 既存の `sas_app`（パスワード付き・preview / test / 開発 DB の所有者）の整理。
+  - `sas_api` の接続経路（peer マップ）は CI では検証できない。
