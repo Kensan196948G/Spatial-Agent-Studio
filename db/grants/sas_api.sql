@@ -25,9 +25,14 @@ BEGIN
      WHERE datname = current_database() AND datdba = (SELECT oid FROM pg_roles WHERE rolname = 'sas_api')
   ) OR EXISTS (
     SELECT 1 FROM pg_auth_members WHERE member = (SELECT oid FROM pg_roles WHERE rolname = 'sas_api')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_class WHERE relowner = (SELECT oid FROM pg_roles WHERE rolname = 'sas_api')
+  ) OR EXISTS (
+    SELECT 1 FROM pg_namespace WHERE nspowner = (SELECT oid FROM pg_roles WHERE rolname = 'sas_api')
   ) THEN
-    RAISE EXCEPTION 'role sas_api が最小権限ではありません（特権・DB の所有・他ロールへの所属のいずれかがある）';
+    RAISE EXCEPTION 'role sas_api が最小権限ではありません（特権・DB や表の所有・他ロールへの所属のいずれかがある）';
   END IF;
+  EXECUTE format('REVOKE ALL ON DATABASE %I FROM sas_api', current_database());
   EXECUTE format('GRANT CONNECT ON DATABASE %I TO sas_api', current_database());
   -- 一時表は使わない。所有者（superuser）以外に作らせない。
   EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
@@ -35,9 +40,9 @@ END
 $$;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON SCHEMA public FROM sas_api;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sas_api;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM sas_api;
-REVOKE UPDATE (status, decided_by, decided_at) ON approvals FROM sas_api;
 
 GRANT USAGE ON SCHEMA public TO sas_api;
 GRANT SELECT ON users, sites, site_versions TO sas_api;

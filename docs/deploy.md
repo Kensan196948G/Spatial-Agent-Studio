@@ -434,11 +434,15 @@ psql "postgresql://sas_api@/spatial_agent_studio_prod?host=/var/run/postgresql" 
   あわせて `db/grants/sas_api.sql` を消すコードの切り戻しも必要です（残っていると migrate が失敗します）。
 
 ```bash
-for DB in spatial_agent_studio_prod spatial_agent_studio_preview; do
+# migrate を流した DB すべて（開発用 spatial_agent_studio・test を含む）で実行する
+for DB in spatial_agent_studio_prod spatial_agent_studio_preview spatial_agent_studio spatial_agent_studio_test; do
   psql -h /var/run/postgresql -d "$DB" -v ON_ERROR_STOP=1 -c "DROP OWNED BY sas_api"
 done
-psql -h /var/run/postgresql -d postgres -c "DROP ROLE sas_api"   # 他のDB（test など）にも権限が残っていれば同様に DROP OWNED BY
+psql -h /var/run/postgresql -d postgres -c "DROP ROLE sas_api"
 ```
+
+`db/grants/sas_api.sql` は PUBLIC から一時表の作成（TEMPORARY）も外します。元に戻す必要があれば、DB ごとに
+`GRANT TEMPORARY ON DATABASE <DB> TO PUBLIC` を所有者ロールで実行します。
 
 ---
 
