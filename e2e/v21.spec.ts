@@ -134,13 +134,18 @@ test('V2.1 UI: Accessロール（管理者メール）は3ロールを切替で�
     }),
   );
   await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached(); // 起動後処理の完了
   await expect(page.locator('#roleName')).toHaveText('現場代理人・所長');
   await page.locator('#roleBtn').click();
   await expect(page.locator('#roleMenu .ritem')).toHaveCount(3);
   await page.locator('#roleMenu .ritem[data-r="hq"]').click();
   await expect(page.locator('#roleName')).toHaveText('本社（工務・安全・品質）');
+  await expect
+    .poll(() => page.evaluate(() => window.sessionStorage.getItem('sas_ui_role')))
+    .toBe('hq');
   // 再読込しても、選んだロールを引き継ぐ（付与ロールの範囲内）
   await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
   await expect(page.locator('#roleName')).toHaveText('本社（工務・安全・品質）');
 });
 
@@ -155,6 +160,7 @@ test('V2.1 UI: 再読込で引き継ぐロールは付与ロールの範囲内�
   // 付与されていないロールが保存されていても使わない
   await page.addInitScript(() => window.sessionStorage.setItem('sas_ui_role', 'it'));
   await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
   await expect(page.locator('#roleName')).toHaveText('現場担当者');
 });
 
@@ -1026,6 +1032,10 @@ test('「さらに読み込む」の途中で新しい依頼が入り区切り�
   baseURL,
 }) => {
   const other = await otherManager(baseURL);
+  // 前のテストで作った依頼により2ページ目がある前提（1件足しても2ページに収まる）。
+  const count = (await serverApprovals(other)).length;
+  expect(count).toBeGreaterThan(100);
+  expect(count).toBeLessThan(200);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await openApprovalsPage(page);

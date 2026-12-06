@@ -23,12 +23,12 @@
 
 | 目標 | 実測・根拠（2026-12-06） | 判定 |
 | :-- | :-- | :-- |
-| 同時10名・API p95 500ms 以内 | `scripts/load-test.mjs` を Staging API に 10並列・15秒・上限15回/秒で実行：225件、p95 9ms、p99 12ms、エラー 0、429 なし | 達成 |
+| 同時10名・API p95 500ms 以内 | [証跡](../progress/evidence/load-test-20261206.json)：`scripts/load-test.mjs` を Staging API に 10並列・15秒・上限15回/秒で実行：225件、p95 9ms、p99 12ms、エラー 0、429 なし | 達成 |
 | 可用性：平日 08–18 時 99% | 5分間隔の health 監視（Staging・本番）。失敗は GitHub Issue（`ops-alert`）で通知。ホスト停止そのものは検知できない（§4） | 条件付き |
 | RPO 24時間 / RTO 1時間 | 日次バックアップ（14世代、sha256 付き）、毎週の復元確認 timer、切り戻し訓練（約3秒で health 復帰） | 達成 |
 | a11y：WCAG 2.1 AA（主要3画面） | `scripts/a11y-audit.mjs`（自動の簡易監査）で主要3画面とも指摘 0件。コントラスト比とスクリーンリーダーの手動監査は未実施 | 条件付き |
 | ブラウザ：Chrome / Edge 最新、Safari 17+ | E2E（Chromium）に加え、Firefox・WebKit のスモークを実行。実機の Safari・Edge は未確認 | 条件付き |
-| 認証・認可 | Access 必須、ロール割当で制御、未割当は 403 + 監査。監査ログの閲覧は現場代理人・本社・IT のみ | 達成 |
+| 認証・認可 | Access 必須、ロール割当で制御、未割当は 403 + 監査。監査ログの閲覧は現場代理人・本社・IT のみ。本番では未認証・JWT なし・誤パスワードが 401、公開 URL が 302 を確認。Access でログインした本番画面は未確認（§3） | 達成（実画面は条件付き） |
 | 監査 | 追記専用（DB トリガ + `sas_api` に UPDATE / DELETE 権限なし）、ハッシュ連鎖、本人ID（Access の `sub`）、本番は日次 CSV + sha256 を365世代保存 | 達成 |
 | 秘密情報 | env ファイル 0600・リポジトリ外、`secret-scan` 0件 | 達成 |
 | 最小権限 | API は `sas_api`（superuser でない、パスワードなし・peer 認証）、unit は NoNewPrivileges・UMask 0077・SUID 禁止など | 達成 |
@@ -44,7 +44,7 @@
 
 - 単一ホスト：API・DB・バックアップ・監査 CSV が同じホストにある。ホスト故障時は RPO 24時間を守れない可能性がある（外部複製は未導入）。
 - ホスト・ネットワーク・systemd user manager の停止は通知されない（外部からの死活監視は未導入）。
-- Preview の `*.pages.dev` 直URLは Access の対象外（[pages-dev-exposure.md](../security/pages-dev-exposure.md)）。本番は `spatial-agent-studio.pages.dev` も 302（Access）で、本番 API は Access JWT を必須にし、デモログインを無効にしている（2026-12-06 確認）。
+- Preview の `*.pages.dev` 直URLは Access の対象外（[pages-dev-exposure.md](../security/pages-dev-exposure.md)）。本番の `spatial-agent-studio.pages.dev` は本番ドメイン（Access 配下）への 302 リダイレクトだけでアプリを配信しない（[pages-dev-acceptance.md](pages-dev-acceptance.md)）。本番 API は Access JWT を必須にし、デモログインを無効にしている（2026-12-06 確認）。
 - ロールの剥奪は、発行済みセッションの有効期限（8時間）まで反映されない。
 - 現場担当者などの共通アカウントは、監査では本人ID（`sub`）で区別する。本人への対応づけには Zero Trust の管理権限が必要。
 

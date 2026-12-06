@@ -72,12 +72,12 @@
 
 | 項目 | 状態 |
 | :-- | :-- |
-| E2 負荷 | Staging API に **10並列・15秒・上限15回/秒**：225件、**p95 9ms / p99 12ms / エラー0 / 429 なし**（目標 p95 500ms を満たす） |
+| E2 負荷 | Staging API に **10並列・15秒・上限15回/秒**：225件、**p95 9ms / p99 12ms / エラー0 / 429 なし**（目標 p95 500ms を満たす。[証跡](../progress/evidence/load-test-20261206.json)） |
 | E3 a11y | `scripts/a11y-audit.mjs` で主要3画面とも **指摘0件**（自動の簡易監査。コントラスト比・スクリーンリーダーの手動監査は未実施） |
 | E4 ブラウザ | E2E（Chromium）＋ **Firefox・WebKit のスモーク**（`pnpm run test:smoke:browsers`）。実機の Safari・Edge は未確認 |
 | E5 監視・通知 | 5分間隔の health（Staging・本番）。監視ジョブ9件の失敗は **GitHub Issue（`ops-alert`）で通知**。外部からの死活監視は未導入 |
 | バックアップ | 日次・**14世代**（sha256 付き）、**毎週の復元確認**（四半期の目標を上回る頻度）、切り戻し訓練 約3秒 |
-| 監査保持 | DB は追記専用で削除しない（3年以上）。本番は日次 CSV + sha256 を365世代 |
+| 監査保持 | DB は追記専用で削除しない設計（目標 3年。期間の実績ではない）。本番は日次 CSV + sha256 を365世代 |
 
 総合判定は [release-declaration.md](release-declaration.md)。
 

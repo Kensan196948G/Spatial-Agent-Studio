@@ -82,7 +82,8 @@
       /* ignore */
     }
   }
-  let roleSaving = false;
+  // アプリの起動（ready）より前の setRole（既定の 'agent' など）は保存しない。
+  let roleReady = false;
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -1785,13 +1786,6 @@
     if (role && A.ROLE.defs[role] && A.ROLE.cur !== role) {
       A.setRole(role, true);
     }
-    // 起動中の setRole（既定の 'agent' など）は保存しない。ここから後の切替だけを覚える。
-    if (!roleSaving) {
-      roleSaving = true;
-      window.SAS.on('role', (k) => {
-        if (Array.isArray(auth.roles) && auth.roles.includes(k)) saveRole(k);
-      });
-    }
     applyUserUi();
     if (A.getPage() === 'dash') {
       A.P.dash.init();
@@ -1837,7 +1831,15 @@
     useServerAuditOnGovernance();
     keepRealKpis();
     pageApprovals();
-    window.SAS.on('ready', () => setTimeout(afterBoot, 120));
+    // ready の後の切替を覚える。ready から afterBoot までの間に切り替えても、
+    // afterBoot は保存済みのロールを再適用するので利用者の選択を取り消さない。
+    window.SAS.on('role', (k) => {
+      if (roleReady && Array.isArray(auth.roles) && auth.roles.includes(k)) saveRole(k);
+    });
+    window.SAS.on('ready', () => {
+      roleReady = true;
+      setTimeout(afterBoot, 120);
+    });
     if (typeof window.__SAS_BOOT__ !== 'function') {
       showSignedOut('起動できません', 'アプリの起動関数が見つかりません。');
       return;
