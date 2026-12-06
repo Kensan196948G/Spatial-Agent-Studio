@@ -194,3 +194,4 @@
 - 承認事項1（#69、ユーザー承認 Y）：監査ログの閲覧を現場代理人・本社・IT に限定し、Staging・本番へ `93f655c` で反映（migration 003）。
 - 承認事項2（#71・#73、ユーザー選択「1 GitHub Issue」）：監視ジョブ8件の失敗を GitHub Issue（`ops-alert`）で通知。Staging・本番へ `cfe24d5` で反映し、実通知（起票・開き直し・自動クローズ）を確認した。
 - 承認事項3（#75、ユーザー承認「1. Y」）：API の DB 接続を最小権限ロール `sas_api` へ切り替え、Staging・本番へ `24b4ff3` で反映（migration 004、pg_hba / pg_ident に1行ずつ追加）。
+- 承認事項4（#77、ユーザー承認「1. Y」）：人の操作の監査記録に Access の本人ID（sub）を付け、Staging・本番へ `5c77828` で反映（migration 005）。
