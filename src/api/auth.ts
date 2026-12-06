@@ -22,12 +22,13 @@ export async function createSession(
   userId: string,
   ttlHours: number,
   roles: readonly string[] | null = null,
+  subject: string | null = null,
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
   await pool.query(
-    'INSERT INTO sessions (token_hash, user_id, expires_at, roles) VALUES ($1, $2, $3, $4)',
-    [hashToken(token), userId, expiresAt, roles ? [...roles] : null],
+    'INSERT INTO sessions (token_hash, user_id, expires_at, roles, subject) VALUES ($1, $2, $3, $4, $5)',
+    [hashToken(token), userId, expiresAt, roles ? [...roles] : null, subject],
   );
   await pool.query('DELETE FROM sessions WHERE expires_at < now()');
   return { token, expiresAt };
@@ -56,22 +57,33 @@ export function mapUser(
   };
 }
 
-export async function findSessionUser(pool: Pool, token: string): Promise<User | null> {
+/** Access の利用者ID（JWT の sub）として受け入れる形。UUID を想定し、記号は最小限に限る。 */
+const SUBJECT_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
+
+/** 検証済み JWT の sub を本人IDとして使える形なら返す（メールアドレスは使わない）。 */
+export function accessSubject(sub: unknown): string | null {
+  return typeof sub === 'string' && SUBJECT_PATTERN.test(sub) ? sub : null;
+}
+
+export type SessionInfo = { user: User; subject: string | null };
+
+export async function findSession(pool: Pool, token: string): Promise<SessionInfo | null> {
   const res = await pool.query<{
     id: string;
     email: string;
     name: string;
     role: 'manager' | 'staff';
     roles: string[] | null;
+    subject: string | null;
   }>(
-    `SELECT u.id, u.email, u.name, u.role, s.roles
+    `SELECT u.id, u.email, u.name, u.role, s.roles, s.subject
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [hashToken(token)],
   );
   const row = res.rows[0];
-  return row ? mapUser(row, row.roles) : null;
+  return row ? { user: mapUser(row, row.roles), subject: accessSubject(row.subject) } : null;
 }
 
 export function setSessionCookie(

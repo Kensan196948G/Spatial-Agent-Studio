@@ -770,6 +770,182 @@ describe('Spatial Agent Studio API', () => {
       await jwtApp.close();
     });
 
+    it('records the Access user id (sub), never the email, on human audit events', async () => {
+      const { generateKeyPairSync, sign } = await import('node:crypto');
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+      const subApp = await buildApp(
+        loadConfig({
+          databaseUrl: APP_DB,
+          nodeEnv: 'test',
+          appOrigin: 'http://127.0.0.1:7440',
+          cookieSecure: false,
+          sessionTtlHours: 8,
+          staticDir: '/nonexistent-for-api-tests',
+          corsOrigins: ['https://spatial-agent-studio-preview.pages.dev'],
+          accessRoles: {
+            'sub-user@example.org': ['agent'],
+            'field-a@example.org': ['field'],
+            'field-b@example.org': ['field'],
+          },
+          accessRoleDomains: {},
+          requireOriginAuth: true,
+          accessEmailLogin: false,
+          requireAccessJwt: true,
+          accessJwt: { teamDomain: 'https://team.example.com', aud: 'aud-1', keys: [jwk as never] },
+        }),
+      );
+      await subApp.ready();
+      const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+      const jwt = (sub: unknown, email = 'sub-user@example.org') => {
+        const header = b64({ alg: 'RS256', kid: 'k1' });
+        const payload = b64({
+          iss: 'https://team.example.com',
+          aud: ['aud-1'],
+          email,
+          sub,
+          exp: Math.floor(Date.now() / 1000) + 300,
+        });
+        const signature = sign(
+          'RSA-SHA256',
+          Buffer.from(`${header}.${payload}`),
+          privateKey,
+        ).toString('base64url');
+        return `${header}.${payload}.${signature}`;
+      };
+      const origin = { origin: 'https://spatial-agent-studio-preview.pages.dev' };
+      const SUB = '6f1c2b8e-3d4a-4b5c-9e7f-0a1b2c3d4e5f';
+      const db = new Client({ connectionString: TEST_DB });
+      await db.connect();
+      try {
+        const start = (
+          await db.query<{ max: string }>('SELECT max(seq)::text AS max FROM audit_events')
+        ).rows[0]!.max;
+
+        const login = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/access',
+          headers: { ...origin, 'cf-access-jwt-assertion': jwt(SUB) },
+          payload: {},
+        });
+        expect(login.statusCode).toBe(200);
+        expect(JSON.stringify(login.json())).not.toContain(SUB); // 画面へは返さない
+        const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+
+        const run = await subApp.inject({
+          method: 'POST',
+          url: '/api/sites/site-c/runs',
+          headers: { ...origin, cookie },
+          payload: { task: 'asbuilt' },
+        });
+        expect(run.statusCode).toBe(201);
+        const decide = await subApp.inject({
+          method: 'POST',
+          url: `/api/approvals/${run.json().run.approval.id}/decision`,
+          headers: { ...origin, cookie },
+          payload: { decision: 'reject', note: '記録の確認' },
+        });
+        expect(decide.statusCode).toBe(200);
+
+        // 承認も同じく本人IDが付く。メモで本人IDを偽装することはできない。
+        const run2 = await subApp.inject({
+          method: 'POST',
+          url: '/api/sites/site-c/runs',
+          headers: { ...origin, cookie },
+          payload: { task: 'asbuilt' },
+        });
+        const approvalId = run2.json().run.approval.id as string;
+        const spoof = await subApp.inject({
+          method: 'POST',
+          url: `/api/approvals/${approvalId}/decision`,
+          headers: { ...origin, cookie },
+          payload: { decision: 'approve', note: '確認済 / 本人ID: someone-else' },
+        });
+        expect(spoof.statusCode).toBe(400);
+        const approve = await subApp.inject({
+          method: 'POST',
+          url: `/api/approvals/${approvalId}/decision`,
+          headers: { ...origin, cookie },
+          payload: { decision: 'approve' },
+        });
+        expect(approve.statusCode).toBe(200);
+
+        // 同じ共通アカウント（現場担当者）の2人が拒否されたら、本人ごとに DENY が残る。
+        const FIELD_A = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+        const FIELD_B = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+        for (const [sub, email] of [
+          [FIELD_A, 'field-a@example.org'],
+          [FIELD_B, 'field-b@example.org'],
+        ] as const) {
+          const fieldLogin = await subApp.inject({
+            method: 'POST',
+            url: '/api/auth/access',
+            headers: { ...origin, 'cf-access-jwt-assertion': jwt(sub, email) },
+            payload: {},
+          });
+          expect(fieldLogin.statusCode).toBe(200);
+          const fieldCookie = String(fieldLogin.headers['set-cookie']).split(';')[0]!;
+          const auditView = await subApp.inject({
+            method: 'GET',
+            url: '/api/audit',
+            headers: { ...origin, cookie: fieldCookie },
+          });
+          expect(auditView.statusCode).toBe(403);
+          const deny = await subApp.inject({
+            method: 'POST',
+            url: `/api/approvals/${approvalId}/decision`,
+            headers: { ...origin, cookie: fieldCookie },
+            payload: { decision: 'reject' },
+          });
+          expect(deny.statusCode).toBe(403);
+        }
+
+        const logout = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/logout',
+          headers: { ...origin, cookie },
+        });
+        expect(logout.statusCode).toBe(204);
+
+        // sub の形が想定外（空白・記号）なら本人IDとして使わない。
+        const odd = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/access',
+          headers: { ...origin, 'cf-access-jwt-assertion': jwt('bad sub<script>') },
+          payload: {},
+        });
+        expect(odd.statusCode).toBe(200);
+
+        const events = await db.query<{ type: string; detail: string }>(
+          'SELECT type, detail FROM audit_events WHERE seq > $1 ORDER BY seq',
+          [start],
+        );
+        const byType = (t: string) => events.rows.filter((e) => e.type === t).map((e) => e.detail);
+        for (const type of ['RUN_REQUESTED', 'REJECTED', 'APPROVED', 'LOGOUT']) {
+          expect(byType(type).some((d) => d.endsWith(` / 本人ID: ${SUB}`))).toBe(true);
+        }
+        const denies = byType('DENY');
+        for (const sub of [FIELD_A, FIELD_B]) {
+          expect(
+            denies.filter((d) => d.startsWith('監査ログの閲覧権限なし') && d.endsWith(sub)),
+          ).toHaveLength(1);
+          expect(
+            denies.filter((d) => d.startsWith('承認権限なし') && d.endsWith(sub)),
+          ).toHaveLength(1);
+        }
+        expect(events.rows.some((e) => e.detail.includes('someone-else'))).toBe(false);
+        const logins = byType('ACCESS_LOGIN').filter((d) => d.startsWith('Access認証: agent'));
+        expect(logins).toHaveLength(2);
+        expect(logins[0]).toBe(`Access認証: agent / 本人ID: ${SUB}`);
+        expect(logins[1]).toBe('Access認証: agent');
+        expect(events.rows.some((e) => /@example\.org/.test(e.detail))).toBe(false);
+        expect(events.rows.some((e) => e.detail.includes('<script>'))).toBe(false);
+      } finally {
+        await db.end();
+        await subApp.close();
+      }
+    });
+
     it('refuses to mint a session from an unverified Access email', async () => {
       const res = await strict.inject({
         method: 'POST',

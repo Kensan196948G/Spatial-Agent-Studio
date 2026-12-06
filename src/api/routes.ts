@@ -15,7 +15,8 @@ import {
   clearSessionCookie,
   createSession,
   destroySession,
-  findSessionUser,
+  accessSubject,
+  findSession,
   isAllowedOrigin,
   mapUser,
   requestToken,
@@ -126,13 +127,22 @@ async function authGuard(pool: Pool, req: FastifyRequest, reply: FastifyReply): 
     sendError(reply, 401, 'UNAUTHENTICATED', 'ログインが必要です。');
     return;
   }
-  const user = await findSessionUser(pool, token);
-  if (!user) {
+  const session = await findSession(pool, token);
+  if (!session) {
     clearSessionCookie(reply);
     sendError(reply, 401, 'SESSION_EXPIRED', 'セッションが切れました。再ログインしてください。');
     return;
   }
-  req.user = user;
+  req.user = session.user;
+  req.actorSubject = session.subject;
+}
+
+/**
+ * 人の操作の監査記録に、Access の利用者ID（本人ID）を付ける（承認事項4）。
+ * 共通アカウントでも誰の操作かを Access の管理画面で特定できるようにする。メールアドレスは書かない。
+ */
+function withSubject(detail: string, subject: string | null): string {
+  return subject ? `${detail} / 本人ID: ${subject}` : detail;
 }
 
 const loginSchema = z.object({
@@ -156,6 +166,8 @@ const decisionSchema = z.object({
     .trim()
     .max(500)
     .refine((value) => !value.includes('\u0000'))
+    // 監査記録の末尾に付く「本人ID」を、メモで偽装させない。
+    .refine((value) => !value.includes('本人ID'))
     .optional(),
 });
 
@@ -397,9 +409,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     const token = requestToken(req);
     if (token) {
-      const user = await findSessionUser(pool, token);
+      const session = await findSession(pool, token);
       await destroySession(pool, token);
-      if (user) await audit(pool, `HUMAN:${user.name}`, 'LOGOUT', 'ログアウト');
+      if (session) {
+        await audit(
+          pool,
+          `HUMAN:${session.user.name}`,
+          'LOGOUT',
+          withSubject('ログアウト', session.subject),
+        );
+      }
     }
     clearSessionCookie(reply);
     return reply.code(204).send();
@@ -425,6 +444,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     // Access の JWT を検証して email を得る（本番の正規経路）。
     // 本文のメールは Access 未検証でも任意の人物になれてしまうため、既定では使わない。
     let email: string;
+    let subject: string | null = null;
     if (config.requireAccessJwt) {
       const jwtConfig = config.accessJwt;
       if (!jwtConfig) {
@@ -441,7 +461,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         return sendError(reply, 401, 'ACCESS_JWT_REQUIRED', 'Accessの認証情報がありません。');
       }
       try {
-        email = (await verifyAccessJwt(token, jwtConfig)).email;
+        const claims = await verifyAccessJwt(token, jwtConfig);
+        email = claims.email;
+        subject = accessSubject(claims.sub);
       } catch (error) {
         const code = error instanceof AccessJwtError ? error.code : 'ACCESS_JWT_INVALID';
         await audit(pool, 'SYSTEM', 'ACCESS_JWT_REJECTED', `Access JWT検証失敗: ${code}`);
@@ -491,10 +513,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (!row) {
       return sendError(reply, 500, 'DEMO_USER_MISSING', 'デモアカウントが初期化されていません。');
     }
-    const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours, roles);
+    const { token, expiresAt } = await createSession(
+      pool,
+      row.id,
+      config.sessionTtlHours,
+      roles,
+      subject,
+    );
     const maxAge = Math.max(1, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
     setSessionCookie(reply, token, config, maxAge);
-    await audit(pool, `HUMAN:${row.name}`, 'ACCESS_LOGIN', `Access認証: ${roles.join('/')}`);
+    await audit(
+      pool,
+      `HUMAN:${row.name}`,
+      'ACCESS_LOGIN',
+      withSubject(`Access認証: ${roles.join('/')}`, subject),
+    );
     return { user: mapUser(row, roles), token, roles, defaultRole: roles[0] };
   });
 
@@ -618,7 +651,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           client,
           `HUMAN:${user.name}`,
           'RUN_REQUESTED',
-          `${site.name} / ${TASK_LABEL[task]}`,
+          withSubject(`${site.name} / ${TASK_LABEL[task]}`, req.actorSubject),
         ),
       );
       events.push(
@@ -784,7 +817,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const { decision, note } = parsed.data;
 
     if (!user.canApprove) {
-      await audit(pool, `HUMAN:${user.name}`, 'DENY', `承認権限なし: approval ${id}`);
+      await audit(
+        pool,
+        `HUMAN:${user.name}`,
+        'DENY',
+        withSubject(`承認権限なし: approval ${id}`, req.actorSubject),
+      );
       return sendError(
         reply,
         403,
@@ -840,7 +878,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           client,
           `HUMAN:${user.name}`,
           'APPROVED',
-          `${row.title} / ${row.site_name}${note ? ` / メモ: ${note}` : ''}`,
+          withSubject(
+            `${row.title} / ${row.site_name}${note ? ` / メモ: ${note}` : ''}`,
+            req.actorSubject,
+          ),
         );
         await appendAudit(client, 'SYSTEM', 'REPORT_CREATED', `${row.title} / report ${reportId}`);
         const reportRow = await client.query<ReportRow>(`${REPORT_SELECT} WHERE r.id = $1`, [
@@ -852,7 +893,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           client,
           `HUMAN:${user.name}`,
           'REJECTED',
-          `${row.title} / ${row.site_name}${note ? ` / 理由: ${note}` : ''}`,
+          withSubject(
+            `${row.title} / ${row.site_name}${note ? ` / 理由: ${note}` : ''}`,
+            req.actorSubject,
+          ),
         );
       }
 
@@ -887,13 +931,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const user = req.user as User;
     if (user.canViewAudit) return;
     const route = req.routeOptions.url ?? '/api/audit';
-    const key = `${user.id}:${route}`;
+    // 共通アカウントでも、本人ごとに拒否を記録する（Access の本人IDが無い場合はアカウント単位）。
+    const key = `${user.id}:${req.actorSubject ?? ''}:${route}`;
     if (auditDenials.hit(key).count === 1) {
       const recorded = await audit(
         pool,
         `HUMAN:${user.name}`,
         'DENY',
-        `監査ログの閲覧権限なし: ${route}`,
+        withSubject(`監査ログの閲覧権限なし: ${route}`, req.actorSubject),
       );
       if (!recorded) auditDenials.delete(key); // 記録できなかった場合は次の拒否で記録し直す
     } else {
