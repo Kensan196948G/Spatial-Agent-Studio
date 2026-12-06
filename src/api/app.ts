@@ -31,6 +31,7 @@ export async function buildApp(config: AppConfig): Promise<FastifyInstance> {
   });
 
   app.decorateRequest('user', null);
+  app.decorateRequest('actorSubject', null);
   await app.register(cookie);
 
   const allowedOrigins = new Set([

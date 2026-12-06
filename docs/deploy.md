@@ -293,6 +293,18 @@ scripts/release.sh prod <commit>
 | EMAIL_3（現場代理人・所長／本社／IT・DX） | agent, hq, it |
 | EMAIL_4（本社／IT・DX） | hq, it（アドレス判明後に追記） |
 
+### 監査ログの本人ID（承認事項4）
+
+Access で入った利用者は共通アカウント（現場代理人・現場担当者）に割り当たるため、監査ログの記録者はアカウント名になります。
+誰の操作かを追えるように、人の操作の記録（`ACCESS_LOGIN`・`RUN_REQUESTED`・`APPROVED`・`REJECTED`・`DENY`・`LOGOUT`）の
+内容の末尾に ` / 本人ID: <id>` を付けます。
+
+- `<id>` は Access の検証済み JWT の `sub`（Access の利用者ID）です。メールアドレスは監査ログにもセッションにも保存しません。
+- 本人の特定：Cloudflare Zero Trust の **My Team → Users** で利用者を開き、ユーザーIDが一致する人を確認します
+  （または Access の認証ログで同じ時刻のログインを確認します）。特定の作業は監査ログを閲覧できる管理者だけが行います。
+- 本人IDが付かない記録：パスワードログイン（開発・テスト）、Access の互換モード（メールのみ）、`sub` の形が想定外の場合。
+- セッションの `sessions.subject`（migration 005）に保存し、ログアウトや期限切れで消えます。監査ログの記録は追記専用で残ります。
+
 ---
 
 ## 2.10 API unit の権限制限（導入と切り戻し）

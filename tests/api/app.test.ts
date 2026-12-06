@@ -770,6 +770,114 @@ describe('Spatial Agent Studio API', () => {
       await jwtApp.close();
     });
 
+    it('records the Access user id (sub), never the email, on human audit events', async () => {
+      const { generateKeyPairSync, sign } = await import('node:crypto');
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+      const subApp = await buildApp(
+        loadConfig({
+          databaseUrl: APP_DB,
+          nodeEnv: 'test',
+          appOrigin: 'http://127.0.0.1:7440',
+          cookieSecure: false,
+          sessionTtlHours: 8,
+          staticDir: '/nonexistent-for-api-tests',
+          corsOrigins: ['https://spatial-agent-studio-preview.pages.dev'],
+          accessRoles: { 'sub-user@example.org': ['agent'] },
+          accessRoleDomains: {},
+          requireOriginAuth: true,
+          accessEmailLogin: false,
+          requireAccessJwt: true,
+          accessJwt: { teamDomain: 'https://team.example.com', aud: 'aud-1', keys: [jwk as never] },
+        }),
+      );
+      await subApp.ready();
+      const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+      const jwt = (sub: unknown) => {
+        const header = b64({ alg: 'RS256', kid: 'k1' });
+        const payload = b64({
+          iss: 'https://team.example.com',
+          aud: ['aud-1'],
+          email: 'sub-user@example.org',
+          sub,
+          exp: Math.floor(Date.now() / 1000) + 300,
+        });
+        const signature = sign(
+          'RSA-SHA256',
+          Buffer.from(`${header}.${payload}`),
+          privateKey,
+        ).toString('base64url');
+        return `${header}.${payload}.${signature}`;
+      };
+      const origin = { origin: 'https://spatial-agent-studio-preview.pages.dev' };
+      const SUB = '6f1c2b8e-3d4a-4b5c-9e7f-0a1b2c3d4e5f';
+      const db = new Client({ connectionString: TEST_DB });
+      await db.connect();
+      try {
+        const start = (
+          await db.query<{ max: string }>('SELECT max(seq)::text AS max FROM audit_events')
+        ).rows[0]!.max;
+
+        const login = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/access',
+          headers: { ...origin, 'cf-access-jwt-assertion': jwt(SUB) },
+          payload: {},
+        });
+        expect(login.statusCode).toBe(200);
+        expect(JSON.stringify(login.json())).not.toContain(SUB); // 画面へは返さない
+        const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+
+        const run = await subApp.inject({
+          method: 'POST',
+          url: '/api/sites/site-c/runs',
+          headers: { ...origin, cookie },
+          payload: { task: 'asbuilt' },
+        });
+        expect(run.statusCode).toBe(201);
+        const decide = await subApp.inject({
+          method: 'POST',
+          url: `/api/approvals/${run.json().run.approval.id}/decision`,
+          headers: { ...origin, cookie },
+          payload: { decision: 'reject', note: '本人ID の確認' },
+        });
+        expect(decide.statusCode).toBe(200);
+        const logout = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/logout',
+          headers: { ...origin, cookie },
+        });
+        expect(logout.statusCode).toBe(204);
+
+        // sub の形が想定外（空白・記号）なら本人IDとして使わない。
+        const odd = await subApp.inject({
+          method: 'POST',
+          url: '/api/auth/access',
+          headers: { ...origin, 'cf-access-jwt-assertion': jwt('bad sub<script>') },
+          payload: {},
+        });
+        expect(odd.statusCode).toBe(200);
+
+        const events = await db.query<{ type: string; detail: string }>(
+          'SELECT type, detail FROM audit_events WHERE seq > $1 ORDER BY seq',
+          [start],
+        );
+        const byType = (t: string) => events.rows.filter((e) => e.type === t).map((e) => e.detail);
+        for (const type of ['RUN_REQUESTED', 'REJECTED', 'LOGOUT']) {
+          expect(byType(type).some((d) => d.endsWith(` / 本人ID: ${SUB}`))).toBe(true);
+        }
+        const logins = byType('ACCESS_LOGIN');
+        expect(logins).toHaveLength(2);
+        expect(logins[0]).toBe(`Access認証: agent / 本人ID: ${SUB}`);
+        expect(logins[1]).toBe('Access認証: agent');
+        expect(events.rows.some((e) => e.detail.includes('sub-user@example.org'))).toBe(false);
+        expect(events.rows.some((e) => e.detail.includes('<script>'))).toBe(false);
+      } finally {
+        await db.end();
+        await subApp.close();
+      }
+    });
+
     it('refuses to mint a session from an unverified Access email', async () => {
       const res = await strict.inject({
         method: 'POST',
