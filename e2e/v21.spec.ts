@@ -706,7 +706,9 @@ test('ホームは模擬通知ではなく監査記録を表示し、サンプ�
     .locator('.fi[data-seq]')
     .first()
     .evaluate((el) => el.setAttribute('data-kept', '1'));
+  // 先行テストの記録で一覧は上限の14件。原本が末尾を削る経路を通す前提を確かめる。
   const shown = await feed.locator('.fi[data-seq]').count();
+  expect(shown).toBe(14);
   await page.evaluate(() => {
     (window as unknown as { SAS: { emit: (t: string, d: unknown) => void } }).SAS.emit('notify', {
       ic: 'bell',

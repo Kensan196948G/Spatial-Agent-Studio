@@ -998,6 +998,11 @@
           state.approvals = filled.list;
           state.approvalsCursor = filled.cursor;
           applyApprovals(state.approvals);
+          if (filled.cursor && filled.pages < state.approvalPages) {
+            // fillApprovalPages は取得失敗で止まる。読み込んだ分に合わせ、失敗を伝える。
+            state.approvalPages = filled.pages;
+            throw new Error('通信に失敗しました');
+          }
         }
       }
     } catch (err) {
@@ -1652,8 +1657,24 @@
 
   // 重なった再読込のうち最後に始めたものだけを反映し、古い応答で新しい表示を戻さない。
   let loadSeq = 0;
+  let latestLoad = null;
 
+  /** 後から再読込が始まった場合は、その反映（または失敗）まで待ってから返す。 */
   async function loadData() {
+    const mine = loadDataOnce();
+    latestLoad = mine;
+    try {
+      await mine;
+    } catch (err) {
+      if (mine === latestLoad) throw err;
+    }
+    for (let p = mine; p !== latestLoad; ) {
+      p = latestLoad;
+      await p;
+    }
+  }
+
+  async function loadDataOnce() {
     const seq = (loadSeq += 1);
     const [boot, loaded, reports, audit] = await Promise.all([
       api('/bootstrap'),
@@ -1669,6 +1690,8 @@
     state.sites = boot.dashboard.sites || [];
     state.approvals = approvals.list;
     state.approvalsCursor = approvals.cursor;
+    // 続きの取得に失敗して止まった場合は、実際に読み込んだページ数に合わせる。
+    if (approvals.cursor) state.approvalPages = Math.min(state.approvalPages, approvals.pages);
     state.reports = reports.reports || [];
     state.audit = audit.events || [];
     if (!state.sites.some((s) => s.id === state.selectedSiteId)) {
