@@ -230,6 +230,50 @@ describe('scripts/notify-github.sh', () => {
     expect(calls()).toEqual([]);
   });
 
+  it('waits longer before closing each time the same issue is reopened', () => {
+    run('exit-code');
+    age(900);
+    run('success'); // 閉じる
+    run('exit-code'); // 開き直し（1回目）
+    expect(state()).toContain('reopens=1');
+    age(900);
+    run('success');
+    expect(state()).toContain('closed=0'); // 30分待つ
+    age(900);
+    run('success');
+    expect(state()).toMatch(/closed=[1-9]/);
+    expect(ops().filter((o) => o === 'issue close')).toHaveLength(2);
+  });
+
+  it('keeps the closed issue and opens no new one when reopening fails', () => {
+    run('exit-code');
+    age(900);
+    run('success');
+    run('exit-code', { FAKE_FAIL: 'reopen' });
+    expect(ops().filter((o) => o === 'issue create')).toHaveLength(1);
+    expect(state()).toMatch(/issue=123\n/);
+    run('exit-code');
+    expect(calls().at(-1)!.slice(0, 3)).toEqual(['issue', 'reopen', '123']);
+  });
+
+  it('creates the label again for another repository or after a failed create', () => {
+    run('exit-code', { FAKE_FAIL: 'create' });
+    run('exit-code');
+    run('exit-code', { SAS_ALERT_REPO: 'other/repo' });
+    const labels = calls().filter((c) => c[0] === 'label');
+    expect(labels.map((c) => arg(c, '-R'))).toEqual(['o/r', 'o/r', 'other/repo']);
+  });
+
+  it('keeps comments at least 60 seconds apart even if the interval is set to 0', () => {
+    run('exit-code');
+    const n = calls().length;
+    run('exit-code', { SAS_ALERT_COMMENT_INTERVAL: '0' });
+    expect(calls().length).toBe(n);
+    age(60);
+    run('exit-code', { SAS_ALERT_COMMENT_INTERVAL: '0' });
+    expect(ops().at(-1)).toBe('issue comment');
+  });
+
   it('does nothing on success when no issue is open', () => {
     expect(run('success').status).toBe(0);
     expect(calls()).toEqual([]);
