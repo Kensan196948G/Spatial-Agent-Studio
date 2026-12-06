@@ -407,6 +407,8 @@ psql "postgresql://sas_api@/spatial_agent_studio_preview?host=/var/run/postgresq
 ```
 
 3. Staging の unit を入れ替えて再起動し、スモーク（`node scripts/preview-smoke.mjs` 8/8）とログを確認します。
+   `EnvironmentFile`（`~/.config/spatial-agent-studio/*-api.env`）に `DATABASE_URL` があると unit の値より優先されるため、
+   先にその行を無効化します（2026-12-06 の導入時、Staging の env に旧値が残っていた）。
 
 ```bash
 UNIT_DIR="$HOME/.config/systemd/user"
@@ -426,7 +428,7 @@ psql "postgresql://sas_api@/spatial_agent_studio_prod?host=/var/run/postgresql" 
 
 ### 切り戻し
 
-- API だけ戻す：退避した unit を書き戻して `daemon-reload` → 再起動（所有者ロールの接続に戻る）。
+- API だけ戻す：退避した unit（と、無効化した env の `DATABASE_URL` 行）を書き戻して `daemon-reload` → 再起動（所有者ロールの接続に戻る）。
 - PostgreSQL の設定も戻す：退避した `pg_hba.conf`・`pg_ident.conf` を `sudo cp -p` で書き戻し、`select pg_reload_conf()`。
   先に API を戻してから行います（逆にすると API が接続できなくなる）。
 - ロールと権限は残してよい（使われない）。消す場合は、API を戻した後、`spatial_agent_studio_prod` と
