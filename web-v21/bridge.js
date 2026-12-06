@@ -23,6 +23,8 @@
   const meta = document.querySelector('meta[name="sas-api-base"]');
   const API_BASE = (meta && meta.content ? meta.content : '').replace(/\/$/, '');
   const TOKEN_KEY = 'sas_session_token';
+  // 画面で選んだロール（タブごと）。再読込しても、付与ロールの範囲内なら引き継ぐ。
+  const ROLE_KEY = 'sas_ui_role';
 
   const state = {
     user: null,
@@ -61,6 +63,26 @@
       /* ignore */
     }
   }
+
+  /** 再読込後に使うロール。保存したロールが付与ロールに含まれなければ既定ロール。 */
+  function preferredRole() {
+    try {
+      const saved = window.sessionStorage.getItem(ROLE_KEY);
+      if (saved && Array.isArray(auth.roles) && auth.roles.includes(saved)) return saved;
+    } catch {
+      /* ignore */
+    }
+    return auth.defaultRole;
+  }
+  function saveRole(role) {
+    try {
+      if (role) window.sessionStorage.setItem(ROLE_KEY, role);
+      else window.sessionStorage.removeItem(ROLE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+  let roleSaving = false;
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
@@ -222,6 +244,7 @@
       /* セッションが既に無い場合もログアウトは続行する */
     }
     writeToken(null);
+    saveRole(null);
     if (auth.behindAccess) {
       // Access のセッションも終了させる（次のアクセスでワンタイムコードを要求）
       window.location.assign(`https://${ACCESS_TEAM_DOMAIN}/cdn-cgi/access/logout`);
@@ -1758,8 +1781,16 @@
 
   function afterBoot() {
     // アプリ起動時に既定ロールへ戻ることがあるため、起動後に付与ロールを再適用する
-    if (auth.defaultRole && A.ROLE.defs[auth.defaultRole] && A.ROLE.cur !== auth.defaultRole) {
-      A.setRole(auth.defaultRole, true);
+    const role = preferredRole();
+    if (role && A.ROLE.defs[role] && A.ROLE.cur !== role) {
+      A.setRole(role, true);
+    }
+    // 起動中の setRole（既定の 'agent' など）は保存しない。ここから後の切替だけを覚える。
+    if (!roleSaving) {
+      roleSaving = true;
+      window.SAS.on('role', (k) => {
+        if (Array.isArray(auth.roles) && auth.roles.includes(k)) saveRole(k);
+      });
     }
     applyUserUi();
     if (A.getPage() === 'dash') {
@@ -1814,9 +1845,10 @@
     if (!bootRan) {
       bootRan = true;
       hideSignedOut();
-      // Access で決まった既定ロールをアプリへ反映してから起動する
-      if (auth.defaultRole && A.ROLE && A.ROLE.defs[auth.defaultRole]) {
-        A.setRole(auth.defaultRole, true);
+      // Access で決まったロール（再読込時は前に選んだもの）をアプリへ反映してから起動する
+      const role = preferredRole();
+      if (role && A.ROLE && A.ROLE.defs[role]) {
+        A.setRole(role, true);
       }
       window.__SAS_BOOT__();
     }
