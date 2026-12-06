@@ -1,0 +1,14 @@
+[Unit]
+Description=Spatial Agent Studio — production audit log export (daily)
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+UMask=0077
+# 監査ログ（本人ID などの仮名IDを含む）を CSV + sha256 で保全する。保存先は所有者のみ読める
+# ~/.local/share/spatial-agent-studio/audit-exports（0700）。保持 365 世代（承認事項5）。
+Environment=AUDIT_KEEP=365
+ExecStart=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/export-audit.sh spatial_agent_studio_prod
+ExecStopPost=-/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/notify-github.sh %n
+Nice=10
