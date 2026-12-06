@@ -159,3 +159,25 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
   - 拒否の記録はアカウント単位で間引く。現場担当者は共通アカウントのため、10分以内の別人の拒否はアプリログにだけ残る。
   - ロールの剥奪は、セッションの有効期限（8時間）まで反映されない。
   - Access 利用者が再読込すると、画面のロールが既定に戻る（以前からの挙動）。
+
+## 承認事項2：監視ジョブ失敗の GitHub Issue 通知（#71・#73、ユーザー選択「1 GitHub Issue」）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `cfe24d5`（Staging・本番）。#71（head `8253e19` → `798ca81`）と #73（head `145934d` → `cfe24d5`）は、いずれも検証した head と一致した状態でマージ。直前版 `93f655c`。
+- 内容: 監視ジョブ8件（Staging の health・backup・verify-backup・audit-deps・audit-export、本番の health-prod・backup-prod・verify-backup-prod）の `ExecStopPost` から `scripts/notify-github.sh` を呼び、失敗を Issue（ラベル `ops-alert`）で通知する。
+  - 回復は最後の失敗から15分後にクローズ、6時間以内の再発は同じ Issue を開き直す。
+  - 本文は unit 名・結果の種類・時刻・回数だけ。
+- `ci/local-verify` success（`8253e19`・`145934d`）。単体テスト 62件。独立レビューの Medium 2件・Low 3件は修正済み。
+- unit 8件を `~/.config/systemd/user` へ導入し daemon-reload（差分は `ExecStopPost` 1行のみ。導入前の unit は退避済み）。
+- 実通知テストで検出した不具合と対処:
+  - user manager の環境に別ツール用の `GITHUB_TOKEN`（無効）があり、gh がそれを優先して起票に失敗した。
+  - #73 で gh 呼び出し時だけトークン系の環境変数を外し、保存済みログインを使うようにした。他ツールの設定は変更していない。
+- 実通知テスト（一時 unit `spatial-agent-studio-notify-test.service`、`SAS_ALERT_RECOVER=0`）:
+  - 失敗で #72 を起票 → 成功で回復コメント付きで自動クローズ（修正版）。
+  - 本番 checkout のスクリプトで失敗 → #72 を開き直し、Staging checkout のスクリプトで成功 → クローズ。Issue は増えていない。
+- 本番: health 200（commit 一致）/ UI `sas-commit` 一致 / 誤パスワード・JWT なし・監査APIの未認証は 401 / 公開 URL 302 / unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- 切り戻し: unit から `ExecStopPost` 行を外して daemon-reload（または `Environment=SAS_ALERT_DISABLE=1`）。コードは checkout を `93f655c` へ戻す（migration なし）。
+- 残課題:
+  - ホスト・ネットワーク・systemd user manager の停止は通知できない（外部からの死活監視は未導入）。
+  - `environment.d/99-codex-mcp.conf` の `GITHUB_TOKEN` が無効な点は別ツールの設定のため未対応。
