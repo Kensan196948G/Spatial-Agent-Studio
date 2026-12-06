@@ -64,7 +64,10 @@ gh_() {
   local left=$((DEADLINE - $(date +%s)))
   [ "$left" -gt 0 ] || return 124
   [ "$left" -le 20 ] || left=20
-  timeout "$left" "$GH" "$@"
+  # 認証は gh の保存済みログイン（~/.config/gh）だけを使う。user manager の環境に別用途の
+  # GITHUB_TOKEN / GH_TOKEN があると gh はそちらを優先し、無効なら起票できないため外す。
+  env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+    timeout "$left" "$GH" "$@"
 }
 
 mkdir -p "$STATE_DIR"
