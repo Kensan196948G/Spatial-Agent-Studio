@@ -2,15 +2,15 @@
   "ui": "V2.1 static shell",
   "base": "https://spatial-agent-studio-preview.pages.dev",
   "api": "https://sas-api.mirai-dx-platform.com",
-  "startedAt": "2026-12-06T01:14:16.098Z",
+  "startedAt": "2026-12-06T04:14:27.029Z",
   "health": {
     "status": 200,
     "body": {
       "ok": true,
       "db": "up",
       "version": "0.1.0",
-      "commit": "cc1abb6",
-      "time": "2026-12-06T01:14:16.315Z",
+      "commit": "24b4ff3",
+      "time": "2026-12-06T04:14:27.262Z",
       "aiMode": "demo-deterministic"
     }
   },
@@ -23,7 +23,7 @@
     {
       "name": "api health",
       "ok": true,
-      "detail": "{\"ok\":true,\"db\":\"up\",\"version\":\"0.1.0\",\"commit\":\"cc1abb6\",\"time\":\"2026-12-06T01:14:16.315Z\",\"aiMode\":\"demo-deterministic\"}"
+      "detail": "{\"ok\":true,\"db\":\"up\",\"version\":\"0.1.0\",\"commit\":\"24b4ff3\",\"time\":\"2026-12-06T04:14:27.262Z\",\"aiMode\":\"demo-deterministic\"}"
     },
     {
       "name": "cors preflight",
@@ -58,7 +58,7 @@
     {
       "name": "audit pane",
       "ok": true,
-      "detail": "rows=140"
+      "detail": "rows=148"
     }
   ],
   "screenshots": [
@@ -67,6 +67,6 @@
     "preview-v21-approvals.png",
     "preview-v21-audit.png"
   ],
-  "finishedAt": "2026-12-06T01:14:29.145Z",
+  "finishedAt": "2026-12-06T04:14:40.327Z",
   "ok": true
 }
