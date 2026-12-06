@@ -134,11 +134,34 @@ test('V2.1 UI: Accessロール（管理者メール）は3ロールを切替で�
     }),
   );
   await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached(); // 起動後処理の完了
   await expect(page.locator('#roleName')).toHaveText('現場代理人・所長');
   await page.locator('#roleBtn').click();
   await expect(page.locator('#roleMenu .ritem')).toHaveCount(3);
   await page.locator('#roleMenu .ritem[data-r="hq"]').click();
   await expect(page.locator('#roleName')).toHaveText('本社（工務・安全・品質）');
+  await expect
+    .poll(() => page.evaluate(() => window.sessionStorage.getItem('sas_ui_role')))
+    .toBe('hq');
+  // 再読込しても、選んだロールを引き継ぐ（付与ロールの範囲内）
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
+  await expect(page.locator('#roleName')).toHaveText('本社（工務・安全・品質）');
+});
+
+test('V2.1 UI: 再読込で引き継ぐロールは付与ロールの範囲内だけ', async ({ page }) => {
+  await page.route('**/cdn-cgi/access/get-identity', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'staff@example.com' }),
+    }),
+  );
+  // 付与されていないロールが保存されていても使わない
+  await page.addInitScript(() => window.sessionStorage.setItem('sas_ui_role', 'it'));
+  await login(page);
+  await expect(page.locator('#sasSitePicker')).toBeAttached();
+  await expect(page.locator('#roleName')).toHaveText('現場担当者');
 });
 
 test('V2.1 UI: 監査ログ画面（一覧・絞り込み・詳細・ハッシュ再計算）', async ({ page }) => {
@@ -237,7 +260,9 @@ test('回帰A: サーバ未対応タスク（土量計算）はサーバに登�
 });
 
 type BridgeWindow = {
-  __SAS_BRIDGE__: { state: { approvals: Array<{ id: string; status: string }> } };
+  __SAS_BRIDGE__: {
+    state: { approvals: Array<{ id: string; status: string }>; approvalsCursor: string | null };
+  };
 };
 
 const pendingCount = (page: Page) =>
@@ -998,6 +1023,55 @@ test('一覧の再読込中に「さらに読み込む」が終わっても、�
   const all = await serverApprovals(other);
   await expect.poll(() => loadedIds(page)).toEqual(all.map((a) => a.id));
   await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await other.dispose();
+});
+
+test('「さらに読み込む」の途中で新しい依頼が入り区切りが変わっても、重複も欠落もなく読み込む', async ({
+  page,
+  baseURL,
+}) => {
+  const other = await otherManager(baseURL);
+  // 前のテストで作った依頼により2ページ目がある前提（1件足しても2ページに収まる）。
+  const count = (await serverApprovals(other)).length;
+  expect(count).toBeGreaterThan(100);
+  expect(count).toBeLessThan(200);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await openApprovalsPage(page);
+  await expect(page.locator('#sasApMoreBtn')).toBeVisible();
+  const cursorOf = () =>
+    page.evaluate(() => (window as unknown as BridgeWindow).__SAS_BRIDGE__.state.approvalsCursor);
+  const before = await cursorOf();
+
+  // 続きの取得（古い区切り）を止めておく。
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route(
+    (url) => url.pathname === '/api/approvals' && url.searchParams.has('cursor'),
+    async (route) => {
+      held += 1;
+      await gate;
+      await route.continue();
+    },
+  );
+  await page.locator('#sasApMoreBtn').click();
+  await expect.poll(() => held).toBe(1);
+
+  // その間に別の利用者が依頼を出し、画面の一覧が取り直されて区切りが1件ずれる。
+  const created = await other.post('/api/sites/site-a/runs', { data: { task: 'asbuilt' } });
+  expect(created.status()).toBe(201);
+  await page.locator('#apPend [data-dec][data-ok="0"]').first().click();
+  await expect.poll(cursorOf).not.toBe(before);
+
+  // 古い区切りの結果は混ぜず、新しい区切りから取り直す。
+  release();
+  await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  const all = await serverApprovals(other);
+  await expect.poll(() => loadedIds(page)).toEqual(all.map((a) => a.id));
+  expect(held).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('#toasts')).not.toContainText('続きを読み込めませんでした');
   expect(errors).toEqual([]);
   await other.dispose();
 });

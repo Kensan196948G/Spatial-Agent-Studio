@@ -1,0 +1,23 @@
+{
+ "date": "2026-12-06",
+ "target": "Staging API (127.0.0.1:7450), commit 692c7b7",
+ "command": "API_URL=http://127.0.0.1:7450 CONCURRENCY=10 DURATION_MS=15000 node scripts/load-test.mjs",
+ "result": {
+  "api": "http://127.0.0.1:7450",
+  "concurrency": 10,
+  "maxRps": 15,
+  "durationSec": 14.9,
+  "requests": 225,
+  "rps": 15.1,
+  "errors": 0,
+  "errorRate": 0,
+  "rateLimited": 0,
+  "rateLimitedRate": 0,
+  "p50": 6,
+  "p95": 9,
+  "p99": 12,
+  "paths": ["/api/bootstrap", "/api/health"]
+ },
+ "a11y": "BASE_URL=https://spatial-agent-studio-preview.pages.dev node scripts/a11y-audit.mjs (Preview UI 93f655c): dash / viewer / approvals totalIssues 0",
+ "browsers": "pnpm run test:smoke:browsers: firefox 4 / webkit 4 passed (worktree, 2026-12-06)"
+}
