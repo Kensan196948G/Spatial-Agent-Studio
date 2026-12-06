@@ -10,7 +10,7 @@
 | 経路 | 確認方法 |
 | :-- | :-- |
 | 外形監視 | `~/\.local/state/spatial-agent-studio/last-health.txt` の FAIL、`journalctl --user -u spatial-agent-studio-health.service` |
-| GitHub Issue | ラベル `ops-alert` の自動起票（監視ジョブの失敗。回復すると自動で閉じる）。`gh issue list -l ops-alert` |
+| GitHub Issue | ラベル `ops-alert` の自動起票（監視ジョブの失敗。最後の失敗から15分以上たって成功すると自動で閉じる）。`gh issue list -l ops-alert` |
 | 利用者申告 | 画面のエラー、ログイン不可 |
 | 監査 | 監査ログの異常（DENY/AI_BLOCKED の急増） |
 | Cloudflare | ダッシュボードの 5xx / Access 失敗 |
