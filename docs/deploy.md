@@ -116,8 +116,8 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 ```
 
 - タイマー：`deploy/systemd/spatial-agent-studio-health.{service,timer}`（OnBoot+2min / 5分ごと）。
-- 通知：監視ジョブ9件（Staging の health・backup・verify-backup・audit-deps・audit-export、
-  本番の health-prod・backup-prod・verify-backup-prod・audit-export-prod）は、`ExecStopPost=-…/scripts/notify-github.sh %n` で
+- 通知：監視ジョブ10件（Staging の health・backup・verify-backup・audit-deps・audit-export、
+  本番の health-prod・backup-prod・verify-backup-prod・audit-export-prod・offsite-prod（§2.12））は、`ExecStopPost=-…/scripts/notify-github.sh %n` で
   結果を GitHub Issue（ラベル `ops-alert`）へ通知する。
   - 失敗：Issue を1件起票する。続く失敗は回数だけ数え、コメントは間隔を倍々に広げる（1時間→2時間→…最大24時間）。
   - 回復：最後の失敗から15分以上たって成功したら、回復のコメントを付けて閉じる（短い間隔の失敗と成功では閉じない）。
@@ -476,6 +476,64 @@ psql -h /var/run/postgresql -d postgres -c "DROP ROLE sas_api"
 `GRANT TEMPORARY ON DATABASE <DB> TO PUBLIC` を所有者ロールで実行します。
 
 ---
+
+## 2.12 外部複製（Cloudflare R2・age 暗号化）
+
+本番の最新 DB dump と監査 CSV を、毎日 04:10（±5分）に age で暗号化して R2 バケット `sas-offsite-backups` へ送る
+（`scripts/offsite-backup.sh`、unit `spatial-agent-studio-offsite-prod.{service,timer}`）。ホスト故障でローカルの
+バックアップと CSV を同時に失うことへの備え。
+
+| 項目 | 内容 |
+| :-- | :-- |
+| 対象 | 本番のみ（`spatial_agent_studio_prod` の最新 `.dump` と `audit-*.csv`。作成時の sha256 と一致するものだけ） |
+| 暗号化 | age の公開鍵（`~/.config/spatial-agent-studio/offsite-age.pub`）。**復号用の秘密鍵はホストに置かない** |
+| 転送 | wrangler の既存ログイン（OAuth）。送信後に取り戻して一致を確認。API トークン系の環境変数は外して呼ぶ |
+| 置き場所 | `db/<名前>.dump.age`、`audit/<名前>.csv.age` |
+| 保持 | R2 のライフサイクル（`db/` 31日・`audit/` 1096日で削除）とバケットロック（`db/` 30日・`audit/` 1095日は削除禁止） |
+| 通知・確認 | 失敗は GitHub Issue（§2.7）。`ops-status.sh` が timer と `~/.local/state/spatial-agent-studio/offsite-spatial_agent_studio_prod.txt`（36時間）を確認 |
+| 費用 | 合計数MB〜百MB程度で R2 の無料枠（10GB）内の見込み |
+
+注意: 送信は wrangler のアカウント全体の権限（OAuth）で動く。ログインの更新に失敗すると送信が止まり、Issue で通知される
+（`wrangler login` をやり直す）。
+
+### 導入（初回のみ）
+
+```bash
+# 1) バケット・保持・ロック
+wrangler r2 bucket create sas-offsite-backups
+wrangler r2 bucket lifecycle add sas-offsite-backups expire-db db/ --expire-days 31 -y
+wrangler r2 bucket lifecycle add sas-offsite-backups expire-audit audit/ --expire-days 1096 -y
+wrangler r2 bucket lock add sas-offsite-backups lock-db db/ --retention-days 30 -y
+wrangler r2 bucket lock add sas-offsite-backups lock-audit audit/ --retention-days 1095 -y
+
+# 2) 鍵（秘密鍵は画面に出さない）。公開鍵だけをホストに残す
+install -d -m 700 ~/.config/spatial-agent-studio
+age-keygen -o ~/.config/spatial-agent-studio/offsite-age.key 2>/dev/null
+age-keygen -y ~/.config/spatial-agent-studio/offsite-age.key > ~/.config/spatial-agent-studio/offsite-age.pub
+#    → 人が offsite-age.key の中身をホストの外（パスワード管理ツールなど）へ保管する
+#    → 下の復元確認を1回行ってから、ホストの秘密鍵を消す: shred -u ~/.config/spatial-agent-studio/offsite-age.key
+
+# 3) unit
+cp deploy/systemd/spatial-agent-studio-offsite-prod.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start spatial-agent-studio-offsite-prod.service   # 初回を手動で
+systemctl --user enable --now spatial-agent-studio-offsite-prod.timer
+```
+
+### 復元
+
+```bash
+wrangler r2 object get sas-offsite-backups/db/<名前>.dump.age --file /tmp/x.dump.age --remote
+age -d -i <保管していた秘密鍵のファイル> -o /tmp/x.dump /tmp/x.dump.age
+pg_restore --list /tmp/x.dump | head      # 中身の確認。復元の手順は §2.6 / incident-runbook.md
+```
+
+秘密鍵を失うと R2 の複製は復号できない。秘密鍵は2か所以上（ホスト以外）に保管する。
+
+### 切り戻し
+
+`systemctl --user disable --now spatial-agent-studio-offsite-prod.timer`、unit を削除して `daemon-reload`。
+R2 のオブジェクトはロック期間中は消せない（期間後にライフサイクルで消える）。
 
 ## 3. APIの起動
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily offsite replication of production backups for Spatial Agent Studio
+
+[Timer]
+# 本番バックアップ（03:20）と本番監査CSV（03:40、最大5分遅れ）の後。
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

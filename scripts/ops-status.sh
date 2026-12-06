@@ -51,7 +51,7 @@ else
     detail="$unit active=$state result=$(prop "$unit" Result)"
     if [ "$state" = active ]; then ok "$detail"; else ng "$detail"; fi
   done
-  for job in backup backup-prod audit-export audit-export-prod health health-prod verify-backup verify-backup-prod audit-deps; do
+  for job in backup backup-prod audit-export audit-export-prod offsite-prod health health-prod verify-backup verify-backup-prod audit-deps; do
     unit="spatial-agent-studio-${job}.service"
     if [ "$(prop "$unit" LoadState)" != loaded ]; then
       missing "$unit"
@@ -195,6 +195,7 @@ echo "== restore check / dependency audit =="
 check_state "staging restore check" "$STATE_DIR/verify-backup-staging.txt" 691200 warn
 check_state "prod restore check" "$STATE_DIR/verify-backup-prod.txt" 691200 warn
 check_state "dependency audit" "$STATE_DIR/audit-deps.txt" 691200 warn
+check_state "prod offsite replication" "$STATE_DIR/offsite-spatial_agent_studio_prod.txt" 129600 ng
 
 echo "== 復元確認の残骸 =="
 # 強制終了などで一時DB（本番データの複製）が残っていないか（読み取りのみ）。

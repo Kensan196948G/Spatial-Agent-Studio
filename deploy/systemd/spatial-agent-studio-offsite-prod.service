@@ -1,0 +1,19 @@
+[Unit]
+Description=Spatial Agent Studio — production offsite replication to Cloudflare R2 (daily)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio
+UMask=0077
+# 本番の最新 dump と監査 CSV を age（公開鍵）で暗号化し、R2 バケット sas-offsite-backups へ送る。
+# 転送は wrangler の既存ログイン（OAuth）。復号用の秘密鍵はホストに置かない（docs/deploy.md §2.12）。
+# 保持は R2 側（db/ 30日・audit/ 3年、期間中は削除禁止のロック）。
+Environment=OFFSITE_BUCKET=sas-offsite-backups
+Environment=PATH=/home/kensan/.nvm/versions/node/v22.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=WRANGLER_BIN=/home/kensan/.nvm/versions/node/v22.22.3/bin/wrangler
+ExecStart=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/offsite-backup.sh spatial_agent_studio_prod
+ExecStopPost=-/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/notify-github.sh %n
+TimeoutStartSec=600
+Nice=10
