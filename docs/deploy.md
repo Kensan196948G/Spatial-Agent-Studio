@@ -505,30 +505,55 @@ wrangler r2 bucket lifecycle add sas-offsite-backups expire-db db/ --expire-days
 wrangler r2 bucket lifecycle add sas-offsite-backups expire-audit audit/ --expire-days 1096 -y
 wrangler r2 bucket lock add sas-offsite-backups lock-db db/ --retention-days 30 -y
 wrangler r2 bucket lock add sas-offsite-backups lock-audit audit/ --retention-days 1095 -y
+```
 
-# 2) 鍵（秘密鍵は画面に出さない）。公開鍵だけをホストに残す
+2) 鍵。**秘密鍵はホストのディスクに書かない。**
+
+- 推奨: ホスト以外の端末（手元の PC など）で `age-keygen -o sas-offsite.key` を実行し、秘密鍵はその端末とパスワード管理ツールなど2か所以上に保管する。
+  `age-keygen -y sas-offsite.key` で表示される公開鍵（`age1...` の1行）だけを、ホストの `~/.config/spatial-agent-studio/offsite-age.pub` に置く。
+- ホスト以外に age を入れられない場合: ホストのメモリ上（`/dev/shm`、ディスクに書かれない）で作り、手元へ `scp` で取り出してから消す。
+
+```bash
+umask 077; age-keygen -o /dev/shm/sas-offsite.key 2>/dev/null
 install -d -m 700 ~/.config/spatial-agent-studio
-age-keygen -o ~/.config/spatial-agent-studio/offsite-age.key 2>/dev/null
-age-keygen -y ~/.config/spatial-agent-studio/offsite-age.key > ~/.config/spatial-agent-studio/offsite-age.pub
-#    → 人が offsite-age.key の中身をホストの外（パスワード管理ツールなど）へ保管する
-#    → 下の復元確認を1回行ってから、ホストの秘密鍵を消す: shred -u ~/.config/spatial-agent-studio/offsite-age.key
+age-keygen -y /dev/shm/sas-offsite.key > ~/.config/spatial-agent-studio/offsite-age.pub
+# 手元の端末から: scp <host>:/dev/shm/sas-offsite.key .   → 2か所以上に保管
+# 下の「復元」で1回確認してから: rm /dev/shm/sas-offsite.key
+```
 
+`scripts/offsite-backup.sh` は、`~/.config/spatial-agent-studio/` に秘密鍵（`AGE-SECRET-KEY-`）があると送信せずに止まる。
+
+```bash
 # 3) unit
 cp deploy/systemd/spatial-agent-studio-offsite-prod.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user start spatial-agent-studio-offsite-prod.service   # 初回を手動で
+# 4) 下の「復元」で1回確認してから timer を有効にする
 systemctl --user enable --now spatial-agent-studio-offsite-prod.timer
 ```
 
 ### 復元
 
+秘密鍵のある端末（推奨）か、ホストのメモリ上で行う。平文の dump は所有者だけが読める一時ディレクトリに置き、終わったら消す。
+
 ```bash
-wrangler r2 object get sas-offsite-backups/db/<名前>.dump.age --file /tmp/x.dump.age --remote
-age -d -i <保管していた秘密鍵のファイル> -o /tmp/x.dump /tmp/x.dump.age
-pg_restore --list /tmp/x.dump | head      # 中身の確認。復元の手順は §2.6 / incident-runbook.md
+umask 077; d=$(mktemp -d)
+# 名前（キー）は送信時のログ（journalctl --user -u spatial-agent-studio-offsite-prod -g r2://）か R2 のダッシュボードで確認する
+wrangler r2 object get "sas-offsite-backups/db/<名前>.<送信時刻>.age" --file "$d/x.dump.age" --remote
+age -d -i <保管していた秘密鍵> -o "$d/x.dump" "$d/x.dump.age"
+pg_restore --list "$d/x.dump" | head      # 中身の確認。復元の手順は §2.6 / incident-runbook.md
+rm -rf "$d"
 ```
 
 秘密鍵を失うと R2 の複製は復号できない。秘密鍵は2か所以上（ホスト以外）に保管する。
+
+### 制約
+
+- wrangler の OAuth はアカウント全体の権限を持つ。ホストが乗っ取られた場合は、ロックの設定そのものを外される可能性がある（ロックが防ぐのは通常の削除・上書き）。
+- `wrangler r2 object put` は1回で送れる大きさに上限がある（数百MB程度）。現状の dump は数十KB。大きくなったら rclone などのマルチパート送信へ切り替える。
+- 監査 CSV は毎日全件を書き出すため、R2 には最大 1095 個が残る（現状 1個あたり数十KB）。
+- unit は nvm の Node のパス（`v22.22.3`）を固定で使う。Node を更新したら unit の `PATH` と `WRANGLER_BIN` も直す（直さないと失敗し、Issue で通知される）。
+- 停止明けなどで backup・監査CSV・外部複製が同時に動いた場合、その日の分は翌日に送られる（最大1日遅れ）。
 
 ### 切り戻し
 
