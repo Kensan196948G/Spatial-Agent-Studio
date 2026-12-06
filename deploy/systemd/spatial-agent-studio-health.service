@@ -5,3 +5,4 @@ Description=Spatial Agent Studio — health check
 Type=oneshot
 Environment=HEALTH_URL=http://127.0.0.1:7450/api/health
 ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/healthcheck.sh
+ExecStopPost=-%h/.local/share/spatial-agent-studio/staging-app/scripts/notify-github.sh %n

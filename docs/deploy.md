@@ -116,7 +116,22 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 ```
 
 - タイマー：`deploy/systemd/spatial-agent-studio-health.{service,timer}`（OnBoot+2min / 5分ごと）。
-- 通知は未接続（通知先は未決定）。失敗は `journalctl --user -u spatial-agent-studio-health.service` で確認。
+- 通知：監視ジョブ8件（Staging の health・backup・verify-backup・audit-deps・audit-export、
+  本番の health-prod・backup-prod・verify-backup-prod）は、`ExecStopPost=-…/scripts/notify-github.sh %n` で
+  結果を GitHub Issue（ラベル `ops-alert`）へ通知する。
+  - 失敗：Issue を1件起票する。続く失敗は回数だけ数え、コメントは間隔を倍々に広げる（1時間→2時間→…最大24時間）。
+  - 回復：最後の失敗から15分以上たって成功したら、回復のコメントを付けて閉じる（短い間隔の失敗と成功では閉じない）。
+    閉じてから6時間以内の再発は同じ Issue を開き直し、開き直すたびに閉じるまでの待ちを倍にする（最大4時間）。
+    手動で閉じた Issue には書き足さず、新しく起票する。gh の呼び出しは1回の実行で最大60秒。
+  - リポジトリは公開のため、本文は unit 名・結果の種類・時刻・回数だけ（ログ・終了コード・ホスト名・接続先は書かない）。
+  - gh は `~/.config/gh` の認証を使う。状態は `~/.local/state/spatial-agent-studio/alerts/`。
+  - 設定（unit の `Environment=`）：`SAS_ALERT_DISABLE=1`（止める）、`SAS_ALERT_REPO`、
+    `SAS_ALERT_COMMENT_INTERVAL`（既定3600秒、最小60秒）、`SAS_ALERT_RECOVER`（既定900秒）、`SAS_ALERT_REOPEN`（既定21600秒）。
+  - 導入順：先に `scripts/release.sh` で Staging・本番の両 checkout にスクリプトを入れ、その後で unit を
+    `~/.config/systemd/user` へコピーして `systemctl --user daemon-reload`（先に unit を入れても失敗にはならないが通知されない）。
+  - 限界：ホスト・ネットワーク・systemd の user manager が止まった場合は通知できない（外部からの死活監視は別途）。
+    スクリプトは各 checkout 内にあるため、この版より前へ切り戻すと通知も止まる。
+  詳細は `journalctl --user -u <unit> -n 50` で確認する。
 
 ### 運用状態の確認・定期検査
 

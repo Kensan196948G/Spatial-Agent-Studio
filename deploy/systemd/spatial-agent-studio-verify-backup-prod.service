@@ -7,5 +7,6 @@ Type=oneshot
 WorkingDirectory=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio
 UMask=0077
 ExecStart=/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/verify-backup.sh prod
+ExecStopPost=-/home/kensan/Projects/Business-Project/Spatial-Agent-Studio/scripts/notify-github.sh %n
 Nice=10
 TimeoutStartSec=15min
