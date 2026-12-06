@@ -138,3 +138,24 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 ### 残課題
 - 承認一覧で区切りが変わる経路（読み込み中に新しい依頼が入る場合）は E2E で通していない（Low）。
 - 承認・判断事項は第4弾から変わらない: `/api/audit` の認可、監視失敗の通知先、DB 接続ロールが superuser、承認者個人を監査に残す設計、本番監査CSVの定期書き出し、実 LLM キー、実データの扱い。
+
+## 承認事項1：監査ログの閲覧制限（#69、ユーザー承認 Y: 2026-12-06）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `93f655c`（Staging・本番・Preview UI）。検証した head `c1c20d7` と一致した状態でマージ。直前版 `cc1abb6`。
+- 内容: `/api/audit`・`/api/audit/verify` と、`/api/bootstrap`・`/api/dashboard` の最新監査記録、`/api/system/info` の監査検証結果を、現場代理人・本社・IT のロールだけに返す。それ以外は 403 を返し、DENY を記録する（利用者×経路ごとに10分に1件）。
+- migration: `003_session_roles.sql`（`sessions.roles text[]`、NULL 許容の列の追加のみ）を Staging・本番に適用した。
+- `ci/local-verify` success（head `c1c20d7`、全8工程、API 36件・E2E 39件）。独立レビューは2回。1回目の High 1件・Medium 4件は修正し、2回目は Critical / High なし。
+- Staging: スモーク 8/8 合格（Preview UI デプロイ `597349ff`）。デモアカウントで次を確認した。
+  - staff：403、manager：200、未認証：401
+  - staff の `recent` は 0件
+  - DENY は経路ごとに1件
+- 本番: health 200（commit 一致）/ UI 200（`sas-commit` 一致）/ 監査APIの未認証は 401 / 誤パスワード・JWT なしは 401 / 公開 URL 302 / `sessions.roles` 列あり / unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- 未確認: 本番でのロール別の挙動（確認には Access の OTP ログインが必要）。
+- バックアップ: `spatial_agent_studio_prod-20261206T021126Z.dump`、`spatial_agent_studio_preview-20261206T021020Z.dump`。
+- 切り戻し: 本番 checkout を `cc1abb6` へ戻し、`dist/web.prev` と入れ替えて再起動する。`sessions.roles` 列は残してよい（旧コードは使わない）。
+- 残課題（Low）:
+  - 拒否の記録はアカウント単位で間引く。現場担当者は共通アカウントのため、10分以内の別人の拒否はアプリログにだけ残る。
+  - ロールの剥奪は、セッションの有効期限（8時間）まで反映されない。
+  - Access 利用者が再読込すると、画面のロールが既定に戻る（以前からの挙動）。
