@@ -10,18 +10,25 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/** 監査ログを閲覧できるロール（画面の「監査ログ」を持つロールと一致させる）。 */
+export const AUDIT_VIEW_ROLES: readonly string[] = ['agent', 'hq', 'it'];
+
+/**
+ * @param roles Access で決まったロール。パスワードログイン（開発・テスト用）は null で、
+ *              その場合はアカウントの role（manager / staff）で判定する。
+ */
 export async function createSession(
   pool: Pool,
   userId: string,
   ttlHours: number,
+  roles: readonly string[] | null = null,
 ): Promise<{ token: string; expiresAt: Date }> {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
-  await pool.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [
-    hashToken(token),
-    userId,
-    expiresAt,
-  ]);
+  await pool.query(
+    'INSERT INTO sessions (token_hash, user_id, expires_at, roles) VALUES ($1, $2, $3, $4)',
+    [hashToken(token), userId, expiresAt, roles ? [...roles] : null],
+  );
   await pool.query('DELETE FROM sessions WHERE expires_at < now()');
   return { token, expiresAt };
 }
@@ -30,18 +37,22 @@ export async function destroySession(pool: Pool, token: string): Promise<void> {
   await pool.query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)]);
 }
 
-export function mapUser(row: {
-  id: string;
-  email: string;
-  name: string;
-  role: 'manager' | 'staff';
-}): User {
+export function mapUser(
+  row: {
+    id: string;
+    email: string;
+    name: string;
+    role: 'manager' | 'staff';
+  },
+  roles: readonly string[] | null = null,
+): User {
   return {
     id: row.id,
     email: row.email,
     name: row.name,
     role: row.role,
     canApprove: row.role === 'manager',
+    canViewAudit: roles ? roles.some((r) => AUDIT_VIEW_ROLES.includes(r)) : row.role === 'manager',
   };
 }
 
@@ -51,15 +62,16 @@ export async function findSessionUser(pool: Pool, token: string): Promise<User |
     email: string;
     name: string;
     role: 'manager' | 'staff';
+    roles: string[] | null;
   }>(
-    `SELECT u.id, u.email, u.name, u.role
+    `SELECT u.id, u.email, u.name, u.role, s.roles
        FROM sessions s
        JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [hashToken(token)],
   );
   const row = res.rows[0];
-  return row ? mapUser(row) : null;
+  return row ? mapUser(row, row.roles) : null;
 }
 
 export function setSessionCookie(

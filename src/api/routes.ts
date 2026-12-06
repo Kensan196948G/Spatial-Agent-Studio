@@ -160,6 +160,7 @@ const decisionSchema = z.object({
 });
 
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+const AUDIT_DENY_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 5;
 
 /** /api/system/info の稼働時間表示用。プロセス起動時刻で固定。 */
@@ -199,7 +200,8 @@ async function loadActivity(pool: Pool): Promise<Dashboard['activity']> {
   };
 }
 
-async function buildDashboard(pool: Pool): Promise<Dashboard> {
+/** recent（最新の監査記録）は監査ログを閲覧できる利用者にだけ返す。 */
+async function buildDashboard(pool: Pool, user: User): Promise<Dashboard> {
   const siteResult = await pool.query<SiteRow>(`${SITE_SELECT} ORDER BY s.id ASC`);
   const sites: SiteSummary[] = siteResult.rows.map(mapSiteSummary);
 
@@ -220,9 +222,13 @@ async function buildDashboard(pool: Pool): Promise<Dashboard> {
   const alerts = Number(kpiResult.rows[0]?.alerts ?? 0);
   const pendingCount = sites.reduce((sum, s) => sum + s.pendingApprovals, 0);
 
-  const recentResult = await pool.query<AuditRow>(
-    'SELECT seq, actor, type, detail, prev_hash, hash, created_at FROM audit_events ORDER BY seq DESC LIMIT 12',
-  );
+  const recent = user.canViewAudit
+    ? (
+        await pool.query<AuditRow>(
+          'SELECT seq, actor, type, detail, prev_hash, hash, created_at FROM audit_events ORDER BY seq DESC LIMIT 12',
+        )
+      ).rows.map(mapAudit)
+    : [];
 
   return {
     sites,
@@ -233,7 +239,7 @@ async function buildDashboard(pool: Pool): Promise<Dashboard> {
       alertsThisWeek: alerts,
       savedHours: Math.round((drafts * 1.4 + pendingCount * 0.5) * 10) / 10,
     },
-    recent: recentResult.rows.map(mapAudit),
+    recent,
     pending,
     activity: await loadActivity(pool),
   };
@@ -485,21 +491,24 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (!row) {
       return sendError(reply, 500, 'DEMO_USER_MISSING', 'デモアカウントが初期化されていません。');
     }
-    const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours);
+    const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours, roles);
     const maxAge = Math.max(1, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
     setSessionCookie(reply, token, config, maxAge);
     await audit(pool, `HUMAN:${row.name}`, 'ACCESS_LOGIN', `Access認証: ${roles.join('/')}`);
-    return { user: mapUser(row), token, roles, defaultRole: roles[0] };
+    return { user: mapUser(row, roles), token, roles, defaultRole: roles[0] };
   });
 
   app.get('/api/bootstrap', { preHandler: guard }, async (req) => {
-    const dashboard = await buildDashboard(pool);
-    const bootstrap: Bootstrap = { user: req.user as User, dashboard };
+    const user = req.user as User;
+    const dashboard = await buildDashboard(pool, user);
+    const bootstrap: Bootstrap = { user, dashboard };
     return bootstrap;
   });
 
   // ---------- dashboard / sites ----------
-  app.get('/api/dashboard', { preHandler: guard }, async () => buildDashboard(pool));
+  app.get('/api/dashboard', { preHandler: guard }, async (req) =>
+    buildDashboard(pool, req.user as User),
+  );
 
   app.get('/api/sites', { preHandler: guard }, async () => {
     const result = await pool.query<SiteRow>(`${SITE_SELECT} ORDER BY s.id ASC`);
@@ -866,7 +875,35 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   }));
 
   // ---------- audit ----------
-  app.get('/api/audit', { preHandler: guard }, async (req) => {
+  // 監査ログの閲覧は、画面に「監査ログ」を持つロール（現場代理人・本社・IT）に限る。
+  // 拒否の監査記録は利用者×経路ごとに一定時間に1件とし、連打で監査ログ（追記専用）を膨らませない。
+  const auditDenials = new FixedWindowStore(AUDIT_DENY_WINDOW_MS);
+  const auditViewGuard = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply | void> => {
+    await guard(req, reply);
+    if (reply.sent || !req.user) return reply;
+    const user = req.user as User;
+    if (user.canViewAudit) return;
+    const route = req.routeOptions.url ?? '/api/audit';
+    const key = `${user.id}:${route}`;
+    if (auditDenials.hit(key).count === 1) {
+      const recorded = await audit(
+        pool,
+        `HUMAN:${user.name}`,
+        'DENY',
+        `監査ログの閲覧権限なし: ${route}`,
+      );
+      if (!recorded) auditDenials.delete(key); // 記録できなかった場合は次の拒否で記録し直す
+    } else {
+      req.log.warn({ route }, 'audit view denied (not recorded again within window)');
+    }
+    sendError(reply, 403, 'FORBIDDEN', '監査ログは現場代理人・本社・IT部門のみ閲覧できます。');
+    return reply;
+  };
+
+  app.get('/api/audit', { preHandler: auditViewGuard }, async (req) => {
     const query = req.query as { limit?: string };
     const limit = Math.min(500, Math.max(1, Number(query.limit ?? 200) || 200));
     const events = await pool.query<AuditRow>(
@@ -883,7 +920,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     return { events: events.rows.map(mapAudit), verify };
   });
 
-  app.get('/api/audit/verify', { preHandler: guard }, async () => {
+  app.get('/api/audit/verify', { preHandler: auditViewGuard }, async () => {
     const client = await pool.connect();
     try {
       return { verify: await verifyAuditChain(client) };
@@ -943,7 +980,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   /**
    * システム設定画面向けの環境情報。秘密情報（接続文字列・実メールアドレス）は返さない。
    */
-  app.get('/api/system/info', { preHandler: guard }, async () => {
+  app.get('/api/system/info', { preHandler: guard }, async (req) => {
+    // 監査チェーンの検証結果は /api/audit/verify と同じ扱い（閲覧できるロールにだけ返す）。
+    const canViewAudit = (req.user as User).canViewAudit;
     const client = await pool.connect();
     try {
       const counts = await pool.query<{
@@ -962,7 +1001,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           (SELECT count(*) FROM audit_events)::int AS audit_events,
           current_database() AS database
       `);
-      const verify = await verifyAuditChain(client);
+      const verify = canViewAudit ? await verifyAuditChain(client) : null;
       const row = counts.rows[0]!;
       return {
         version: build.version,

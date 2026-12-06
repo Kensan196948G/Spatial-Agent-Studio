@@ -720,12 +720,14 @@
       ['稼働状態', '稼働中', 'checkc', '#3ee07f'],
       ['バージョン', esc(info.version || '—'), 'cube', '#38e1ff'],
       ['稼働時間', esc(fmtUptime(info.uptimeSec)), 'clock', '#8b7bff'],
-      [
-        '監査連鎖',
-        v.ok ? `VERIFIED ${v.checked}件` : 'BROKEN',
-        'shield',
-        v.ok ? '#3ee07f' : '#ff5d6c',
-      ],
+      info.audit === null
+        ? ['監査連鎖', '権限なし', 'lock', '#9fb0d8']
+        : [
+            '監査連鎖',
+            v.ok ? `VERIFIED ${v.checked}件` : 'BROKEN',
+            'shield',
+            v.ok ? '#3ee07f' : '#ff5d6c',
+          ],
     ];
     return items
       .map(
@@ -809,7 +811,7 @@
       <div class="g mt" style="grid-template-columns:1.1fr 1fr">
         <div class="card"><h3>${ic('shield')}監査・セキュリティ<span class="r"><button class="mini" id="stVerify">${ic('refresh')}再検証</button></span></h3>
           <dl class="kv">
-            <dt>ハッシュ連鎖</dt><dd>${v.ok ? `<span style="color:var(--gr)">一致（${v.checked}件）</span>` : `<span style="color:var(--rd)">不一致（seq ${esc(String(v.firstBadSeq))}）</span>`}</dd>
+            <dt>ハッシュ連鎖</dt><dd>${info.audit === null ? '<span style="color:var(--tx3)">このロールでは表示しません</span>' : v.ok ? `<span style="color:var(--gr)">一致（${v.checked}件）</span>` : `<span style="color:var(--rd)">不一致（seq ${esc(String(v.firstBadSeq))}）</span>`}</dd>
             <dt>HEADハッシュ</dt><dd style="word-break:break-all;font-size:11px">${esc(v.headHash || '—')}</dd>
             <dt>追記専用</dt><dd>DBトリガで UPDATE / DELETE を拒否</dd>
             <dt>ハッシュ方式</dt><dd>SHA-256（前ハッシュ＋日時＋主体＋種別＋内容）</dd>
@@ -1674,13 +1676,22 @@
     }
   }
 
+  // 監査ログを閲覧できないロール（現場担当者のみ等）では取得しない（サーバは 403 と DENY を記録する）。
+  // canViewAudit を返さない旧版APIでは従来どおり取得する。
+  const NO_AUDIT = { events: [], verify: null };
+  // 開いたままのタブなど canViewAudit が未取得のまま 403 になった場合も、他のデータの反映は続ける。
+  const loadAuditEvents = () =>
+    state.user && state.user.canViewAudit === false
+      ? Promise.resolve(NO_AUDIT)
+      : api('/audit').catch((err) => (err.status === 403 ? NO_AUDIT : Promise.reject(err)));
+
   async function loadDataOnce() {
     const seq = (loadSeq += 1);
     const [boot, loaded, reports, audit] = await Promise.all([
       api('/bootstrap'),
       loadApprovals(),
       api('/reports'),
-      api('/audit'),
+      loadAuditEvents(),
     ]);
     // 他の取得を待つ間に「さらに読み込む」が完了してページ数が増えていれば、その分を補う。
     const approvals = await fillApprovalPages(loaded);

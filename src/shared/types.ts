@@ -24,6 +24,8 @@ export type User = {
   name: string;
   role: UserRole;
   canApprove: boolean;
+  /** 監査ログ（/api/audit）を閲覧できるか。現場代理人・本社・IT のいずれかのロールで true。 */
+  canViewAudit: boolean;
 };
 
 export type SiteSummary = {

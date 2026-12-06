@@ -109,12 +109,20 @@ test('V2.1 UI: Accessロール（現場担当者）がメールで決まる', as
       body: JSON.stringify({ email: 'staff@example.com' }),
     }),
   );
+  // 監査ログを閲覧できないロールでは監査APIを呼ばない（呼べば 403 と DENY が記録される）。
+  const auditCalls: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname.startsWith('/api/audit')) auditCalls.push(req.url());
+  });
   await login(page);
   await expect(page.locator('#bdgAccess')).toContainText('Access 認証済み');
   await expect(page.locator('#roleName')).toHaveText('現場担当者');
   await page.locator('#roleBtn').click();
   await expect(page.locator('#roleMenu .ritem')).toHaveCount(1);
   await expect(page.locator('#roleMenu .ritem')).toContainText('現場担当者');
+  await expect(page.locator('#feed')).toContainText('このロールでは表示しません');
+  await page.waitForLoadState('networkidle'); // 起動時のデータ取得が終わってから確かめる
+  expect(auditCalls).toEqual([]);
 });
 
 test('V2.1 UI: Accessロール（管理者メール）は3ロールを切替できる', async ({ page }) => {
