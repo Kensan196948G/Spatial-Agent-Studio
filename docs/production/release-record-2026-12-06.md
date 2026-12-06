@@ -205,3 +205,21 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - 残課題:
   - 既存の `sas_app`（パスワード付き・preview / test / 開発 DB の所有者）の整理。
   - `sas_api` の接続経路（peer マップ）は CI では検証できない。
+
+## 承認事項4：監査記録の本人ID（#77、ユーザー承認「1. Y」: 2026-12-06）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `5c77828`（Staging・本番）。検証した head `93139c3` と一致した状態でマージ。直前版 `24b4ff3`。
+- 内容: Access の利用者は共通アカウントに割り当たるため、人の操作の監査記録（`ACCESS_LOGIN`・`RUN_REQUESTED`・`APPROVED`・`REJECTED`・`DENY`・`LOGOUT`）の末尾に「 / 本人ID: <sub>」を付ける（ユーザー選択「1. 匿名化IDで記録」）。
+  - 本人IDは Access の検証済み JWT の `sub`。メールアドレスは保存しない。本人への対応づけは Zero Trust の管理権限が必要（docs/deploy.md §2.9）。
+  - 閲覧拒否の間引きを本人IDごとにし、承認・却下のメモで本人IDを偽装できないようにした。本人IDは画面へ返さない。
+  - Staging は Access の互換モードのため本人IDを記録しない。
+- migration: `005_session_subject.sql`（`sessions.subject`、NULL 許容の列の追加のみ）を Staging・本番に適用。
+- `ci/local-verify` success（`93139c3`、全8工程、API 38件・E2E 39件を `sas_api` の権限で実行）。独立レビューは High / Medium なし、Low 5件を修正。
+- Staging: スモーク 8/8 合格、権限エラーなし。
+- 本番: health 200（commit 一致）/ UI `sas-commit` 一致 / 誤パスワード・Access JWT なし・監査APIの未認証は 401 / 公開 URL 302 / API は `sas_api` で接続 / `sessions.subject` 列あり / unit 3件 active・再起動0回 / エラーログ・権限エラー 0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- 未確認: 本番で Access ログインした実画面と、本人IDが実際に記録されること（OTP ログインが必要）。同じ経路は API テストで確認済み。
+- バックアップ: `spatial_agent_studio_prod-20261206T050234Z.dump`、`spatial_agent_studio_preview-20261206T050202Z.dump`。
+- 切り戻し: 本番 checkout を `24b4ff3` へ戻して再起動する（release.sh が表示したコマンド）。`sessions.subject` 列は残してよい。
+- 残課題: 本人IDは監査ログを閲覧できるロールに見え、追記専用のため消せない（運用上の扱いは docs に記載）。
