@@ -251,3 +251,22 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 
 残る判断事項（今回の対象外）: 実 LLM キー、実データの扱い、既存 `sas_app` ロールの整理、監査CSV・バックアップの外部複製、外部からの死活監視。
 本番で Access ログインした実画面での確認（OTP が必要）は未実施。
+
+## リリース宣言に向けた仕上げ（#81）
+
+**判定: CONDITIONAL GO**（総合判定は [release-declaration.md](release-declaration.md)）
+
+- 対象: main `3694a18`（Staging・本番・Preview UI）。検証した head `f728c45` と一致した状態でマージ。直前版 `692c7b7`。
+- 内容:
+  - Access 利用者がロールを切り替えた後に再読込すると既定ロールへ戻っていた不具合を修正（選んだロールをタブごとに保存し、付与ロールの範囲内だけ引き継ぐ。画面表示のみで、権限はサーバ側のセッションで判定）。
+  - E2E 追加：再読込後のロール保持、付与外ロールの拒否、「さらに読み込む」の途中で区切りが変わる経路。
+  - リリース宣言の文書、非機能目標の再測定（§6.6）、負荷試験の証跡。
+- migration: なし。
+- `ci/local-verify` success（`f728c45`、全8工程）。追加テストは修正前のコードで失敗することを確認。Firefox・WebKit スモーク 8件成功。
+- 独立レビュー: Critical / High なし。Medium 1件（E2E の待機不足）と Low 5件（ロール保存の開始時点、件数の前提、文書の表現など）を修正。修正分の再レビューはなし。
+- 非機能の再測定: Staging API 10並列で p95 9ms・エラー0、a11y 簡易監査 主要3画面 0件（`3694a18` の Preview UI でも 0件）。
+- Staging: スモーク 8/8 合格（Preview UI デプロイ `64cbcb71`）。
+- 本番: health 200（commit `3694a18`）/ 配信UI `sas-commit` 一致 / 監査APIの未認証・誤パスワード・Access JWT なしは 401 / 公開 URL 302 / unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- バックアップ: `spatial_agent_studio_prod-20261206T065225Z.dump`、`spatial_agent_studio_preview-20261206T065058Z.dump`。
+- 切り戻し: 本番 checkout を `692c7b7` へ戻し、`dist/web.prev` と入れ替えて再起動する（release.sh が表示したコマンド）。
+- 未確認: Access でログインした本番画面（OTP が必要）。

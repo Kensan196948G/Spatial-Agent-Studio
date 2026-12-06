@@ -198,4 +198,4 @@
 - 承認事項3（#75、ユーザー承認「1. Y」）：API の DB 接続を最小権限ロール `sas_api` へ切り替え、Staging・本番へ `24b4ff3` で反映（migration 004、pg_hba / pg_ident に1行ずつ追加）。
 - 承認事項4（#77、ユーザー承認「1. Y」）：人の操作の監査記録に Access の本人ID（sub）を付け、Staging・本番へ `5c77828` で反映（migration 005）。
 - 承認事項5（#79、ユーザー承認「1. Y」）：本番の監査ログを毎日 CSV + sha256 で保全（365世代）。Staging・本番へ `692c7b7` で反映し、timer を有効化・初回実行を確認。承認事項1〜5はすべて本番反映済み。
-- リリース宣言（[release-declaration.md](../production/release-declaration.md)）：判定 CONDITIONAL GO。非機能目標を再測定（p95 9ms、a11y 指摘0件、Firefox・WebKit スモーク）。Access 利用者の再読込で画面のロールが既定に戻る不具合を修正し、承認一覧の区切りが変わる経路の E2E を追加した。
+- リリース宣言（#81、Staging・本番・Preview UI へ `3694a18` で反映）：判定 CONDITIONAL GO。非機能目標を再測定（p95 9ms、a11y 指摘0件、Firefox・WebKit スモーク）。Access 利用者の再読込で画面のロールが既定に戻る不具合を修正し、承認一覧の区切りが変わる経路の E2E を追加した。
