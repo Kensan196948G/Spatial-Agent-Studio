@@ -166,6 +166,8 @@ const decisionSchema = z.object({
     .trim()
     .max(500)
     .refine((value) => !value.includes('\u0000'))
+    // 監査記録の末尾に付く「本人ID」を、メモで偽装させない。
+    .refine((value) => !value.includes('本人ID'))
     .optional(),
 });
 
@@ -929,7 +931,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     const user = req.user as User;
     if (user.canViewAudit) return;
     const route = req.routeOptions.url ?? '/api/audit';
-    const key = `${user.id}:${route}`;
+    // 共通アカウントでも、本人ごとに拒否を記録する（Access の本人IDが無い場合はアカウント単位）。
+    const key = `${user.id}:${req.actorSubject ?? ''}:${route}`;
     if (auditDenials.hit(key).count === 1) {
       const recorded = await audit(
         pool,
