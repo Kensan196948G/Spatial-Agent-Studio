@@ -86,7 +86,6 @@ export async function findSession(pool: Pool, token: string): Promise<SessionInf
   return row ? { user: mapUser(row, row.roles), subject: accessSubject(row.subject) } : null;
 }
 
-
 export function setSessionCookie(
   reply: FastifyReply,
   token: string,
