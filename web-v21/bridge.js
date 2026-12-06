@@ -946,21 +946,29 @@
     return list.concat(more.filter((a) => !seen.has(a.id)));
   };
 
-  /** 先頭から、利用者がこれまでに読み込んだページ数だけ取り直す。 */
-  async function loadApprovals() {
-    const first = await fetchApprovalPage();
-    let list = first.approvals || [];
-    let cursor = nextCursorOf(first);
-    for (let page = 1; cursor && page < state.approvalPages; page += 1) {
+  /**
+   * 利用者がこれまでに読み込んだページ数（state.approvalPages）に届くまで続きを取る。
+   * ページ数は取得中にも「さらに読み込む」で増えうるので、毎回 state を読み直す。
+   */
+  async function fillApprovalPages(loaded) {
+    let { list, cursor, pages } = loaded;
+    while (cursor && pages < state.approvalPages) {
       try {
         const res = await fetchApprovalPage(cursor);
         list = mergeApprovals(list, res.approvals || []);
         cursor = nextCursorOf(res);
+        pages += 1;
       } catch {
         break; // 取れた分を表示し、続きは「さらに読み込む」で取り直せる。
       }
     }
-    return { list, cursor };
+    return { list, cursor, pages };
+  }
+
+  /** 先頭から、利用者がこれまでに読み込んだページ数だけ取り直す。 */
+  async function loadApprovals() {
+    const first = await fetchApprovalPage();
+    return fillApprovalPages({ list: first.approvals || [], cursor: nextCursorOf(first), pages: 1 });
   }
 
   async function loadMoreApprovals() {
@@ -970,12 +978,27 @@
     renderApprovalPaging();
     try {
       const res = await fetchApprovalPage(cursor);
-      // 読み込み中に一覧を取り直して区切りが変わった場合は、古い続きを混ぜない。
       if (state.approvalsCursor === cursor) {
         state.approvals = mergeApprovals(state.approvals, res.approvals || []);
         state.approvalsCursor = nextCursorOf(res);
         state.approvalPages += 1;
         applyApprovals(state.approvals);
+      } else if (state.approvalsCursor) {
+        // 読み込み中に一覧が取り直されて区切りが変わった。古い続きは混ぜず、
+        // 新しい区切りから1ページ取り直して、押した操作を無駄にしない。
+        state.approvalPages += 1;
+        const from = state.approvalsCursor;
+        const filled = await fillApprovalPages({
+          list: state.approvals,
+          cursor: from,
+          pages: state.approvalPages - 1,
+        });
+        // 取り直しの間にさらに再読込された場合は、新しい方の結果を優先する。
+        if (state.approvalsCursor === from) {
+          state.approvals = filled.list;
+          state.approvalsCursor = filled.cursor;
+          applyApprovals(state.approvals);
+        }
       }
     } catch (err) {
       A.toast(`続きを読み込めませんでした：${esc(err.message || '')}`, 'alert', '#ffb547', 5000);
@@ -1158,15 +1181,13 @@
       return;
     }
     feed.innerHTML = state.audit.length
-      ? state.audit
-          .slice(0, 14)
-          .map(
-            (e) =>
-              `<div class="fi" data-seq="${Number(e.seq)}" style="--c:${actorColor(e.actor)}"><span class="fic">${ic('key')}</span><div><b style="font-weight:600">${esc(e.type)}：${esc(e.detail)}</b><small>${esc(actorLabel(e.actor))} ・ ${esc(fmtTime(e.ts))}</small></div></div>`,
-          )
-          .join('')
+      ? homeFeedEvents().map(homeFeedItem).join('')
       : '<div class="empty">記録がありません</div>';
   }
+
+  const homeFeedEvents = () => state.audit.slice(0, 14);
+  const homeFeedItem = (e) =>
+    `<div class="fi" data-seq="${Number(e.seq)}" style="--c:${actorColor(e.actor)}"><span class="fic">${ic('key')}</span><div><b style="font-weight:600">${esc(e.type)}：${esc(e.detail)}</b><small>${esc(actorLabel(e.actor))} ・ ${esc(fmtTime(e.ts))}</small></div></div>`;
 
   function labelHomeSamples() {
     const lead = $('#pg-dash .pg-h p');
@@ -1202,10 +1223,29 @@
       labelHomeSamples();
       renderHomeFeed();
     };
-    // 原本は模擬通知をアクティビティへ追記する。この処理は原本の後に動くので描き直す。
+    // 原本は模擬通知（約12秒ごと）をアクティビティへ追記する。この処理は原本の後に同期で動くので、
+    // 一覧全体を描き直さず、追記された1件を取り除くだけにする（描画前に戻るので画面は変わらない）。
     window.SAS.on('notif', () => {
-      if (A.getPage() === 'dash') renderHomeFeed();
+      if (A.getPage() === 'dash') undoMockFeedItem();
     });
+  }
+
+  function undoMockFeedItem() {
+    const feed = $('#feed');
+    if (!feed) return;
+    $$(':scope > .fi:not([data-seq])', feed).forEach((el) => el.remove());
+    if (!A.ROLE.defs[A.ROLE.cur].pages.includes('audit')) return;
+    // 原本は14件を超えた末尾を削るので、削られた記録だけを末尾に戻す。
+    const events = homeFeedEvents();
+    const shown = $$(':scope > .fi[data-seq]', feed);
+    const intact = shown.every(
+      (el, i) => events[i] && el.dataset.seq === String(Number(events[i].seq)),
+    );
+    if (!intact || shown.length > events.length) {
+      renderHomeFeed();
+      return;
+    }
+    feed.insertAdjacentHTML('beforeend', events.slice(shown.length).map(homeFeedItem).join(''));
   }
 
   function bindSiteCards() {
@@ -1610,13 +1650,20 @@
     });
   }
 
+  // 重なった再読込のうち最後に始めたものだけを反映し、古い応答で新しい表示を戻さない。
+  let loadSeq = 0;
+
   async function loadData() {
-    const [boot, approvals, reports, audit] = await Promise.all([
+    const seq = (loadSeq += 1);
+    const [boot, loaded, reports, audit] = await Promise.all([
       api('/bootstrap'),
       loadApprovals(),
       api('/reports'),
       api('/audit'),
     ]);
+    // 他の取得を待つ間に「さらに読み込む」が完了してページ数が増えていれば、その分を補う。
+    const approvals = await fillApprovalPages(loaded);
+    if (seq !== loadSeq) return;
     state.user = boot.user;
     state.dashboard = boot.dashboard;
     state.sites = boot.dashboard.sites || [];

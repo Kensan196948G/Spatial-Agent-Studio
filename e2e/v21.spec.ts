@@ -10,6 +10,9 @@ async function login(page: Page) {
 
 test.describe.configure({ mode: 'serial' });
 
+/** 実描画しないシナリオでの演出速度（UI の最速は 4x）。 */
+const TEST_AGENT_SPEED = 16;
+
 /**
  * ビュー画面で速度 4x を UI 操作で選び、エージェントのシナリオを開始する。
  *
@@ -25,9 +28,25 @@ async function startTask(page: Page, key: string, { render = false } = {}) {
   await fastest.click();
   await expect(fastest).toHaveClass(/on/);
   if (!render) {
-    await page.evaluate(() => {
+    await page.evaluate((speed) => {
       CanvasRenderingContext2D.prototype.drawImage = () => undefined;
-    });
+      // UI の最速（4x）を選んだうえで、演出の待ち時間だけをテスト側でさらに縮める。
+      // 承認待ち（人の操作）やAPIの応答待ちは速度の影響を受けない。
+      (window as unknown as { __SAS_APP: { AG: { speed: number } } }).__SAS_APP.AG.speed = speed;
+      // 原本の wait() は速度に関係なく setTimeout(tick, 16) を最低1回待ち、思考ログの
+      // 1文字送りごとに呼ばれる。この 16ms の刻みだけを、イベントループへ戻る即時実行に置き換える
+      // （setTimeout(0) は入れ子で 4ms に丸められるため MessageChannel を使う）。
+      const queue: Array<() => void> = [];
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => queue.shift()?.();
+      const original = window.setTimeout.bind(window);
+      window.setTimeout = ((handler: TimerHandler, ms?: number, ...args: unknown[]) => {
+        if (ms !== 16 || typeof handler !== 'function') return original(handler, ms, ...args);
+        queue.push(() => handler(...args));
+        channel.port2.postMessage(0);
+        return 0;
+      }) as typeof window.setTimeout;
+    }, TEST_AGENT_SPEED);
     // 最新版への自動切替は実描画の通し確認で扱うため、ここでは先に最新版を選んでおく。
     await page.locator('#verBar .vchip').last().click();
   }
@@ -682,7 +701,12 @@ test('ホームは模擬通知ではなく監査記録を表示し、サンプ�
   await expect(page.locator('#pg-dash')).toContainText('最近の操作記録（監査ログ）');
   await expect(page.locator('#pg-dash')).not.toContainText('LIVE（模擬）');
   await expect(feed).not.toContainText('412枚');
-  // 原本の模擬通知が追記されても、監査記録の表示を保つ。
+  // 原本の模擬通知が追記されても、監査記録の表示を保ち、一覧を描き直さない。
+  await feed
+    .locator('.fi[data-seq]')
+    .first()
+    .evaluate((el) => el.setAttribute('data-kept', '1'));
+  const shown = await feed.locator('.fi[data-seq]').count();
   await page.evaluate(() => {
     (window as unknown as { SAS: { emit: (t: string, d: unknown) => void } }).SAS.emit('notify', {
       ic: 'bell',
@@ -692,6 +716,8 @@ test('ホームは模擬通知ではなく監査記録を表示し、サンプ�
     });
   });
   await expect(feed).not.toContainText('テスト用の模擬通知');
+  await expect(feed.locator('.fi[data-seq]')).toHaveCount(shown);
+  await expect(feed.locator('.fi[data-kept="1"]')).toHaveCount(1);
   await expect(page.locator('#sites .sas-sample')).toHaveCount(5);
   await expect(page.locator('#sites')).not.toContainText('アラート');
   await expect(page.locator('#kpis')).toContainText('削減時間（仮係数の試算）');
@@ -923,4 +949,45 @@ test('読み込みの途中でAPIが旧版へ戻っても、重複せずに終�
   expect(ids).toHaveLength(100);
   expect(new Set(ids).size).toBe(100);
   expect(errors).toEqual([]);
+});
+
+test('一覧の再読込中に「さらに読み込む」が終わっても、読み込んだページを失わない', async ({
+  page,
+  baseURL,
+}) => {
+  const other = await otherManager(baseURL);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await openApprovalsPage(page);
+  await expect(page.locator('#sasApMoreBtn')).toBeVisible();
+
+  // 判断後の再読込で、承認一覧は取れたが監査記録の取得を待っている間に、続きを読み込ませる。
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route(
+    (url) => url.pathname === '/api/audit',
+    async (route) => {
+      held += 1;
+      await gate;
+      await route.continue();
+    },
+  );
+  const target = page.locator('#apPend [data-dec][data-ok="0"]').first();
+  const firstPage = page.waitForResponse((res) => {
+    const url = new URL(res.url());
+    return url.pathname === '/api/approvals' && !url.searchParams.has('cursor');
+  });
+  await target.click();
+  await firstPage;
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await page.locator('#sasApMoreBtn').click();
+  await expect.poll(async () => (await loadedIds(page)).length).toBeGreaterThan(100);
+  release();
+
+  const all = await serverApprovals(other);
+  await expect.poll(() => loadedIds(page)).toEqual(all.map((a) => a.id));
+  await expect(page.locator('#sasApMoreBtn')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await other.dispose();
 });
