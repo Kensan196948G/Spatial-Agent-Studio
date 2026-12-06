@@ -7,4 +7,5 @@ Type=oneshot
 WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
 Environment=BACKUP_KEEP=14
 ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/backup-db.sh spatial_agent_studio_preview
+ExecStopPost=-%h/.local/share/spatial-agent-studio/staging-app/scripts/notify-github.sh %n
 Nice=10

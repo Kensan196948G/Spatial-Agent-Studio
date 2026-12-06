@@ -116,7 +116,13 @@ scripts/healthcheck.sh    # 失敗時は非0。結果は ~/.local/state/spatial-
 ```
 
 - タイマー：`deploy/systemd/spatial-agent-studio-health.{service,timer}`（OnBoot+2min / 5分ごと）。
-- 通知は未接続（通知先は未決定）。失敗は `journalctl --user -u spatial-agent-studio-health.service` で確認。
+- 通知：監視ジョブ8件（health・backup・verify-backup・audit-deps・audit-export と各 `-prod`）は、
+  `ExecStopPost=-…/scripts/notify-github.sh %n` で結果を GitHub Issue（ラベル `ops-alert`）へ通知する。
+  失敗すると Issue を1件起票し、続けて失敗した場合はコメントを1時間に1回まで追記し、回復すると自動で閉じる。
+  リポジトリは公開のため、本文は unit 名・結果・時刻だけ（ログ・ホスト名・接続先は書かない）。
+  gh は `~/.config/gh` の認証を使う。状態は `~/.local/state/spatial-agent-studio/alerts/`。
+  止める場合は unit に `Environment=SAS_ALERT_DISABLE=1` を追加する。
+  詳細は `journalctl --user -u <unit> -n 50` で確認する。
 
 ### 運用状態の確認・定期検査
 

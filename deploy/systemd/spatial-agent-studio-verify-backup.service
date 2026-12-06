@@ -7,5 +7,6 @@ Type=oneshot
 WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
 UMask=0077
 ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/verify-backup.sh staging
+ExecStopPost=-%h/.local/share/spatial-agent-studio/staging-app/scripts/notify-github.sh %n
 Nice=10
 TimeoutStartSec=15min

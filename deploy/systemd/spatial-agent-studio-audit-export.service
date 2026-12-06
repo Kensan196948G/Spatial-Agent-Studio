@@ -7,4 +7,5 @@ Type=oneshot
 WorkingDirectory=%h/.local/share/spatial-agent-studio/staging-app
 UMask=0077
 ExecStart=%h/.local/share/spatial-agent-studio/staging-app/scripts/export-audit.sh spatial_agent_studio_preview
+ExecStopPost=-%h/.local/share/spatial-agent-studio/staging-app/scripts/notify-github.sh %n
 Nice=10
