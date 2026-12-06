@@ -371,16 +371,22 @@ curl -s http://127.0.0.1:7460/api/health   # Staging は 7450
 
 ---
 
-## 2.11 DB 接続ロール（最小権限 sas_app・導入と切り戻し）
+## 2.11 DB 接続ロール（最小権限 sas_api・導入と切り戻し）
 
-API（Staging・本番）は、superuser の所有者ロールではなく、最小権限のロール `sas_app` で DB に接続します。
-ロールと権限は `db/migrations/004_app_role.sql` が作ります（権限の一覧はファイル冒頭）。
+API（Staging・本番）は、superuser の所有者ロールではなく、最小権限のロール `sas_api` で DB に接続します。
+ロールは `db/migrations/004_app_role.sql` が作り、権限は `db/grants/sas_api.sql`（権限の一覧はファイル冒頭）を
+`db:migrate` が毎回適用します（一度外して付け直すので、書いた権限だけが残ります）。
 migration・seed・バックアップ・復元確認・`db:verify`・監査CSVの書き出しは、これまでどおり所有者ロールで動かします。
 
-- 認証はローカルソケットの peer 認証です。OS ユーザーを `sas_app` へ対応づけるマップを使うので、パスワードは使いません（secret は増えません）。
-- 監査ログ（`audit_events`）は、`sas_app` の権限でも更新・削除・TRUNCATE できません。トリガと合わせて二重に防ぎます。
-- テスト（API・E2E）も API を `sas_app` の権限で動かし（`options=-c role=sas_app`）、権限の不足を CI で検出します。
-- 表を追加する migration には、`sas_app` への GRANT も書きます。
+- 認証はローカルソケットの peer 認証です。OS ユーザーを `sas_api` へ対応づけるマップを使うので、パスワードは使いません（secret は増えません）。
+- 監査ログ（`audit_events`）は、`sas_api` の権限でも更新・削除・TRUNCATE できません。トリガと合わせて二重に防ぎます。
+- テスト（API・E2E）も API を `sas_api` の権限で動かし（`options=-c role=sas_api`）、権限の不足を CI で検出します。
+- 初期構築時からある `sas_app` ロール（パスワード付き・`spatial_agent_studio` / `_preview` / `_test` の DB 所有者）とは別物です。
+  `sas_app` は DB の所有者で最小権限にならないため、API 用には使いません（`sas_app` 自体は今回変更しません）。
+- 表を追加したら `db/grants/sas_api.sql` にも権限を書きます。
+- **復元するとき**：`pg_restore --no-privileges` の DB には `sas_api` の権限がありません。復元後に所有者ロールで
+  `DATABASE_URL=postgresql:///<DB>?host=/var/run/postgresql pnpm run db:migrate` を流して付け直します
+  （`verify-backup.sh` は一時DBで付け直しと `sas_api` での読み取りまで確認します）。DB 名を変えた場合は pg_hba の行も直します。
 
 ### 導入（順序を守る。PostgreSQL の設定 → Staging → 本番）
 
@@ -393,11 +399,11 @@ PGCONF=/etc/postgresql/16/main
 SAVE="$HOME/.local/state/spatial-agent-studio/pg-backup/$(date +%Y%m%dT%H%M%S)"
 mkdir -p "$SAVE" && sudo cp -p "$PGCONF"/pg_hba.conf "$PGCONF"/pg_ident.conf "$SAVE"/ && echo "$SAVE"
 # pg_ident.conf の末尾に追加
-#   sas_app         kensan            sas_app
+#   sas_api         kensan            sas_api
 # pg_hba.conf の「local all all peer」の直前に追加
-#   local   spatial_agent_studio_prod,spatial_agent_studio_preview   sas_app   peer map=sas_app
+#   local   spatial_agent_studio_prod,spatial_agent_studio_preview   sas_api   peer map=sas_api
 psql -h /var/run/postgresql -d postgres -Atc "select pg_reload_conf(); select count(*) from pg_hba_file_rules where error is not null"   # t / 0
-psql "postgresql://sas_app@/spatial_agent_studio_preview?host=/var/run/postgresql" -Atc "select current_user"   # sas_app
+psql "postgresql://sas_api@/spatial_agent_studio_preview?host=/var/run/postgresql" -Atc "select current_user"   # sas_api
 ```
 
 3. Staging の unit を入れ替えて再起動し、スモーク（`node scripts/preview-smoke.mjs` 8/8）とログを確認します。
@@ -408,17 +414,31 @@ cp -p "$UNIT_DIR"/spatial-agent-studio.service "$UNIT_DIR"/spatial-agent-studio-
 diff -u "$UNIT_DIR"/spatial-agent-studio.service deploy/systemd/spatial-agent-studio.service   # DATABASE_URL の1行だけ
 cp deploy/systemd/spatial-agent-studio.service "$UNIT_DIR"/ && systemctl --user daemon-reload
 systemctl --user restart spatial-agent-studio.service
-psql -h /var/run/postgresql -d postgres -Atc "select usename, datname from pg_stat_activity where usename='sas_app'"
+psql -h /var/run/postgresql -d postgres -Atc "select usename, datname from pg_stat_activity where usename='sas_api'"
 ```
 
-4. 本番も同じ手順（`spatial-agent-studio-prod.service`、port 7460）で入れ替え、§2.8 の本番確認を行います。
+4. 本番も、先に `sas_api` での接続を確かめてから同じ手順（`spatial-agent-studio-prod.service`、port 7460）で入れ替え、
+   §2.8 の本番確認を行います。
+
+```bash
+psql "postgresql://sas_api@/spatial_agent_studio_prod?host=/var/run/postgresql" -Atc "select current_user, count(*) from audit_events"
+```
 
 ### 切り戻し
 
 - API だけ戻す：退避した unit を書き戻して `daemon-reload` → 再起動（所有者ロールの接続に戻る）。
 - PostgreSQL の設定も戻す：退避した `pg_hba.conf`・`pg_ident.conf` を `sudo cp -p` で書き戻し、`select pg_reload_conf()`。
   先に API を戻してから行います（逆にすると API が接続できなくなる）。
-- ロールと権限は残してよい（使われない）。消す手順は `004_app_role.sql` の冒頭にあります。
+- ロールと権限は残してよい（使われない）。消す場合は、API を戻した後、`spatial_agent_studio_prod` と
+  `spatial_agent_studio_preview` のそれぞれで所有者ロールにより次を実行し、最後に一度だけ `DROP ROLE sas_api;`。
+  あわせて `db/grants/sas_api.sql` を消すコードの切り戻しも必要です（残っていると migrate が失敗します）。
+
+```bash
+for DB in spatial_agent_studio_prod spatial_agent_studio_preview; do
+  psql -h /var/run/postgresql -d "$DB" -v ON_ERROR_STOP=1 -c "DROP OWNED BY sas_api"
+done
+psql -h /var/run/postgresql -d postgres -c "DROP ROLE sas_api"   # 他のDB（test など）にも権限が残っていれば同様に DROP OWNED BY
+```
 
 ---
 

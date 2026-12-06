@@ -24,8 +24,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 180_000,
     env: {
-      // API は本番と同じ最小権限ロール sas_app の権限で動かす（migration 004）。
-      DATABASE_URL: `${TEST_DB}${TEST_DB.includes('?') ? '&' : '?'}options=${encodeURIComponent('-c role=sas_app')}`,
+      // API は本番と同じ最小権限ロール sas_api の権限で動かす（migration 004）。
+      DATABASE_URL: `${TEST_DB}${TEST_DB.includes('?') ? '&' : '?'}options=${encodeURIComponent('-c role=sas_api')}`,
       PORT: '7440',
       APP_ORIGIN: 'http://127.0.0.1:7440',
       COOKIE_SECURE: 'false',

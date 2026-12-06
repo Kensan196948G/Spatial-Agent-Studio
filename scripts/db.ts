@@ -60,7 +60,30 @@ async function migrate(): Promise<void> {
       }
     }
     console.log(`[db] migrations up to date (${files.length} files)`);
+    await applyGrants(client);
   });
+}
+
+/**
+ * db/grants/*.sql（何度流しても同じ結果になる権限定義）を、1つのトランザクションで適用する。
+ * migrate のたびに流すので、権限を付け直さない復元（--no-privileges）の後も migrate で元に戻る。
+ */
+async function applyGrants(client: Client): Promise<void> {
+  const dir = path.join(process.cwd(), 'db', 'grants');
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  await client.query('BEGIN');
+  try {
+    for (const file of files) {
+      await client.query(readFileSync(path.join(dir, file), 'utf8'));
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
+  console.log(`[db] grants applied (${files.join(', ')})`);
 }
 
 type SeedUser = { email: string; password: string; name: string; role: 'manager' | 'staff' };
@@ -302,8 +325,11 @@ async function main(): Promise<void> {
     case 'verify':
       await verify();
       break;
+    case 'grants':
+      await withClient(applyGrants);
+      break;
     default:
-      console.log('usage: tsx scripts/db.ts <migrate|seed|reset|verify>');
+      console.log('usage: tsx scripts/db.ts <migrate|seed|reset|verify|grants>');
       process.exitCode = 2;
   }
 }

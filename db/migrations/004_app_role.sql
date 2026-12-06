@@ -1,44 +1,24 @@
--- API 専用の最小権限ロール sas_app を用意する（承認事項3）。
--- 追加のみ・後方互換：ロールを作り権限を与えるだけで、既存の接続（所有者ロール）は変わらない。
--- API が sas_app で接続するのは、unit の DATABASE_URL を切り替えたときから（docs/deploy.md §DB接続ロール）。
--- migration・seed・バックアップ・復元確認は、これまでどおり所有者ロールで実行する。
+-- API 専用の最小権限ロール sas_api を作る（承認事項3）。
+-- 追加のみ・後方互換：ロールを作るだけで、既存の接続（所有者ロール）は変わらない。
+-- API が sas_api で接続するのは、unit の DATABASE_URL を切り替えたときから（docs/deploy.md §2.11）。
 --
--- 権限は API が実際に発行する SQL に合わせる（src/api）。
---   users / sites / site_versions : 参照のみ
---   sessions                      : 参照・追加・削除（ログイン・ログアウト・期限切れの掃除）
---   runs / reports                : 参照・追加
---   approvals                     : 参照・追加・更新（承認・却下。FOR UPDATE も更新権限で足りる）
---   audit_events                  : 参照・追加のみ（更新・削除・TRUNCATE は権限でも拒否。トリガと二重の防御）
---   schema_migrations             : 権限なし
--- 表を追加する migration では、sas_app への GRANT も同じ migration に書くこと。
+-- 表などへの権限は db/grants/sas_api.sql にまとめ、`db.ts migrate` が毎回（migration の後に）適用する。
+-- 復元した DB は `--no-privileges` のため権限が無いが、migrate を流せば付け直される。
 --
+-- 名前は sas_api（初期構築時の所有者ロール sas_app とは別。sas_app は preview / test などの DB の所有者で、
+-- 最小権限にはならないため使わない）。同名ロールが強い権限を持つ場合は db/grants/sas_api.sql の検査で止まる。
 -- ロールはクラスタ全体で共有される（同じサーバの他DBにも見える）。パスワードは設定せず、
 -- ローカルソケットの peer 認証（pg_ident のマップ）でだけ接続させる。
 --
 -- 切り戻し：unit の DATABASE_URL を所有者ロールへ戻せば、このロールは使われなくなる（残してよい）。
--- 消す場合は、使っている全DBで所有者ロールにより次を実行してから DROP ROLE する：
---   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sas_app;
---   REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM sas_app;
---   REVOKE ALL ON SCHEMA public FROM sas_app;
---   EXECUTE format('REVOKE ALL ON DATABASE %I FROM sas_app', current_database());
---   DELETE FROM schema_migrations WHERE name = '004_app_role.sql';  -- 再適用できるようにする
--- 最後に一度だけ：DROP ROLE sas_app;
+-- 消す場合は docs/deploy.md §2.11 の手順に従う。
 SET LOCAL lock_timeout = '5s';
 
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sas_app') THEN
-    CREATE ROLE sas_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
-  END IF;
-  EXECUTE format('GRANT CONNECT ON DATABASE %I TO sas_app', current_database());
+  CREATE ROLE sas_api LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+EXCEPTION
+  -- 既にある（別の DB の migration で作られた、同時に適用された）場合はそのまま使う。
+  WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
-
-GRANT USAGE ON SCHEMA public TO sas_app;
-
-GRANT SELECT ON users, sites, site_versions TO sas_app;
-GRANT SELECT, INSERT, DELETE ON sessions TO sas_app;
-GRANT SELECT, INSERT ON runs, reports TO sas_app;
-GRANT SELECT, INSERT, UPDATE ON approvals TO sas_app;
-GRANT SELECT, INSERT ON audit_events TO sas_app;
-GRANT USAGE ON SEQUENCE audit_events_seq_seq TO sas_app;
