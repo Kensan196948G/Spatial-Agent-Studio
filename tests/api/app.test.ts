@@ -6,6 +6,7 @@ import { loadConfig } from '../../src/api/config';
 import { appendAudit, verifyAuditChain } from '../../src/api/audit';
 import type { Dashboard } from '../../src/shared/types';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,6 +27,7 @@ const config = loadConfig({
     'manager@example.com': ['agent', 'hq', 'it'],
     'staff@example.com': ['field'],
     'office@example.com': ['hq', 'it'],
+    'mixed@example.com': ['field', 'hq'],
   },
   accessRoleDomains: { 'example.org': ['field'] },
 });
@@ -490,40 +492,86 @@ describe('Spatial Agent Studio API', () => {
       return res.json() as { token: string; user: { canViewAudit: boolean } };
     };
     const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
-    const get = (url: string, headers: Record<string, string>) =>
+    const get = (url: string, headers: Record<string, string> = {}) =>
       app.inject({ method: 'GET', url, headers });
 
-    // 本社・IT のみ（承認権限なし）でも監査ログは閲覧できる。
-    const office = await accessAs('office@example.com');
-    expect(office.user.canViewAudit).toBe(true);
-    expect((await get('/api/audit', bearer(office.token))).statusCode).toBe(200);
-    expect((await get('/api/audit/verify', bearer(office.token))).statusCode).toBe(200);
-    const me = await get('/api/auth/me', bearer(office.token));
-    expect(me.json().user.canViewAudit).toBe(true);
+    // 未認証は従来どおり 401。
+    for (const url of ['/api/audit', '/api/audit/verify']) {
+      const res = await get(url);
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.code).toBe('UNAUTHENTICATED');
+    }
 
-    // 現場担当者のみの割当は 403。
+    // 本社・IT のみ（承認権限なし）や、現場担当者との兼務でも監査ログは閲覧できる。
+    for (const email of ['office@example.com', 'mixed@example.com']) {
+      const session = await accessAs(email);
+      expect(session.user.canViewAudit).toBe(true);
+      expect((await get('/api/audit', bearer(session.token))).statusCode).toBe(200);
+      expect((await get('/api/audit/verify', bearer(session.token))).statusCode).toBe(200);
+      const me = await get('/api/auth/me', bearer(session.token));
+      expect(me.json().user.canViewAudit).toBe(true);
+      const boot = await get('/api/bootstrap', bearer(session.token));
+      expect(boot.json().dashboard.recent.length).toBeGreaterThan(0);
+    }
+
+    const manager = await login('manager@example.com', 'SasManager!2026');
+    const denials = async () =>
+      (await get('/api/audit?limit=200', auth(manager)))
+        .json()
+        .events.filter(
+          (e: { type: string; detail: string }) =>
+            e.type === 'DENY' && e.detail.startsWith('監査ログの閲覧権限なし'),
+        ) as Array<{ actor: string; detail: string }>;
+    const before = (await denials()).length;
+
+    // 現場担当者のみの割当は 403。監査の内容は他のAPIからも返さない。
     const field = await accessAs('staff@example.com');
     expect(field.user.canViewAudit).toBe(false);
     const denied = await get('/api/audit', bearer(field.token));
     expect(denied.statusCode).toBe(403);
     expect(denied.json().error.code).toBe('FORBIDDEN');
-    expect((await get('/api/audit/verify', bearer(field.token))).statusCode).toBe(403);
     expect((await get('/api/audit?limit=5', bearer(field.token))).statusCode).toBe(403);
-
-    // パスワードログイン（開発用）はアカウントの role で判定する。
+    expect((await get('/api/audit/verify', bearer(field.token))).statusCode).toBe(403);
+    expect((await get('/api/bootstrap', bearer(field.token))).json().dashboard.recent).toEqual([]);
+    expect((await get('/api/dashboard', bearer(field.token))).json().recent).toEqual([]);
+    expect((await get('/api/system/info', bearer(field.token))).json().audit).toBeNull();
+    // パスワードログイン（開発用）はアカウントの role で判定する（staff は不可）。
     const staff = await login('staff@example.com', 'SasStaff!2026');
     expect((await get('/api/audit', auth(staff))).statusCode).toBe(403);
-    const manager = await login('manager@example.com', 'SasManager!2026');
-    const log = await get('/api/audit?limit=20', auth(manager));
-    expect(log.statusCode).toBe(200);
-    const denials = log
-      .json()
-      .events.filter(
-        (e: { type: string; detail: string }) =>
-          e.type === 'DENY' && e.detail.startsWith('監査ログの閲覧権限なし'),
-      );
-    expect(denials.length).toBeGreaterThanOrEqual(4);
-    expect(denials[0].detail).not.toContain('?');
+
+    // 拒否の記録は利用者×経路ごとに一定時間に1件（4回の拒否で2件）。経路にクエリは含めない。
+    const added = (await denials()).slice(0, (await denials()).length - before);
+    expect(added.map((e) => e.detail).sort()).toEqual([
+      '監査ログの閲覧権限なし: /api/audit',
+      '監査ログの閲覧権限なし: /api/audit/verify',
+    ]);
+    expect(added.every((e) => e.actor.startsWith('HUMAN:'))).toBe(true);
+  });
+
+  it('treats a session without stored roles by the account role (pre-migration sessions)', async () => {
+    const office = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/auth/access',
+        payload: { email: 'office@example.com' },
+      })
+    ).json() as { token: string };
+    const client = new Client({ connectionString: TEST_DB });
+    await client.connect();
+    try {
+      // hq/it のみの割当は staff アカウント。ロールが無いセッションは staff として扱う。
+      await client.query('UPDATE sessions SET roles = NULL WHERE token_hash = $1', [
+        createHash('sha256').update(office.token).digest('hex'),
+      ]);
+    } finally {
+      await client.end();
+    }
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/audit',
+      headers: { authorization: `Bearer ${office.token}` },
+    });
+    expect(res.statusCode).toBe(403);
   });
 
   it('exposes system info for the settings screen without leaking addresses', async () => {

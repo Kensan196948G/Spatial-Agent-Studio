@@ -1677,8 +1677,11 @@
   // 監査ログを閲覧できないロール（現場担当者のみ等）では取得しない（サーバは 403 と DENY を記録する）。
   // canViewAudit を返さない旧版APIでは従来どおり取得する。
   const NO_AUDIT = { events: [], verify: null };
+  // 開いたままのタブなど canViewAudit が未取得のまま 403 になった場合も、他のデータの反映は続ける。
   const loadAuditEvents = () =>
-    state.user && state.user.canViewAudit === false ? Promise.resolve(NO_AUDIT) : api('/audit');
+    state.user && state.user.canViewAudit === false
+      ? Promise.resolve(NO_AUDIT)
+      : api('/audit').catch((err) => (err.status === 403 ? NO_AUDIT : Promise.reject(err)));
 
   async function loadDataOnce() {
     const seq = (loadSeq += 1);

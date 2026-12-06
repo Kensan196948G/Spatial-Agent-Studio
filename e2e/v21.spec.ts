@@ -121,6 +121,7 @@ test('V2.1 UI: Accessロール（現場担当者）がメールで決まる', as
   await expect(page.locator('#roleMenu .ritem')).toHaveCount(1);
   await expect(page.locator('#roleMenu .ritem')).toContainText('現場担当者');
   await expect(page.locator('#feed')).toContainText('このロールでは表示しません');
+  await page.waitForLoadState('networkidle'); // 起動時のデータ取得が終わってから確かめる
   expect(auditCalls).toEqual([]);
 });
 
