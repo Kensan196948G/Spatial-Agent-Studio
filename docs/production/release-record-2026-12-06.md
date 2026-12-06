@@ -223,3 +223,31 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - バックアップ: `spatial_agent_studio_prod-20261206T050234Z.dump`、`spatial_agent_studio_preview-20261206T050202Z.dump`。
 - 切り戻し: 本番 checkout を `24b4ff3` へ戻して再起動する（release.sh が表示したコマンド）。`sessions.subject` 列は残してよい。
 - 残課題: 本人IDは監査ログを閲覧できるロールに見え、追記専用のため消せない（運用上の扱いは docs に記載）。
+
+## 承認事項5：本番監査ログの日次 CSV 保全（#79、ユーザー承認「1. Y」: 2026-12-06）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `692c7b7`（Staging・本番）。検証した head `339f321` と一致した状態でマージ。直前版 `5c77828`。
+- 内容: `spatial-agent-studio-audit-export-prod.{service,timer}` を追加し、毎日 03:40（±5分）に本番の監査ログを CSV + sha256 で書き出す（ユーザー選択「1. 本番も日次で書き出す」）。
+  - 365世代、保存先 `~/.local/share/spatial-agent-studio/audit-exports`（0700、ファイル 0600）。外部へは複製しない。失敗時は GitHub Issue で通知。
+  - `ops-status.sh` が timer と最新ファイルの鮮度（36時間）を確認する。
+- migration: なし。
+- `ci/local-verify` success（`339f321`、全8工程）。
+- 導入: unit 2件を `~/.config/systemd/user` へコピーし、timer を有効化。初回を手動で実行し成功（64行、ディレクトリ 700・ファイル 600、sha256 OK）。次回は 2026-12-07 03:43 頃。
+- 本番: health 200（commit 一致）/ UI `sas-commit` 一致 / 誤パスワード・監査APIの未認証は 401 / 公開 URL 302 / unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- 切り戻し: `systemctl --user disable --now spatial-agent-studio-audit-export-prod.timer`、unit を削除して daemon-reload。書き出し済みの CSV は手で削除。
+- 残課題: 外部への複製（ホスト故障への備え）は対象外。timer の定時実行は翌朝が初回で未確認。
+
+## 承認事項1〜5のまとめ（2026-12-06 時点）
+
+| # | 内容 | PR | 状態 |
+| :-- | :-- | :-- | :-- |
+| 1 | 監査ログの閲覧を現場代理人・本社・IT に限定 | #69 | 本番反映済み |
+| 2 | 監視ジョブの失敗を GitHub Issue で通知 | #71・#73 | 本番反映済み（実通知を確認） |
+| 3 | API の DB 接続を最小権限ロール `sas_api` に | #75 | 本番反映済み |
+| 4 | 人の操作の監査記録に Access の本人ID | #77 | 本番反映済み |
+| 5 | 本番監査ログの日次 CSV 保全 | #79 | 本番反映済み（定時実行は翌朝） |
+
+残る判断事項（今回の対象外）: 実 LLM キー、実データの扱い、既存 `sas_app` ロールの整理、監査CSV・バックアップの外部複製、外部からの死活監視。
+本番で Access ログインした実画面での確認（OTP が必要）は未実施。
