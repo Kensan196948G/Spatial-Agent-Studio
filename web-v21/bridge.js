@@ -1674,13 +1674,19 @@
     }
   }
 
+  // 監査ログを閲覧できないロール（現場担当者のみ等）では取得しない（サーバは 403 と DENY を記録する）。
+  // canViewAudit を返さない旧版APIでは従来どおり取得する。
+  const NO_AUDIT = { events: [], verify: null };
+  const loadAuditEvents = () =>
+    state.user && state.user.canViewAudit === false ? Promise.resolve(NO_AUDIT) : api('/audit');
+
   async function loadDataOnce() {
     const seq = (loadSeq += 1);
     const [boot, loaded, reports, audit] = await Promise.all([
       api('/bootstrap'),
       loadApprovals(),
       api('/reports'),
-      api('/audit'),
+      loadAuditEvents(),
     ]);
     // 他の取得を待つ間に「さらに読み込む」が完了してページ数が増えていれば、その分を補う。
     const approvals = await fillApprovalPages(loaded);

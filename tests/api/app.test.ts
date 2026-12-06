@@ -483,6 +483,49 @@ describe('Spatial Agent Studio API', () => {
     expect(decision.statusCode).toBe(403);
   });
 
+  it('limits the audit log to agent / hq / it roles and records the denial', async () => {
+    const accessAs = async (email: string) => {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/access', payload: { email } });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { token: string; user: { canViewAudit: boolean } };
+    };
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+    const get = (url: string, headers: Record<string, string>) =>
+      app.inject({ method: 'GET', url, headers });
+
+    // 本社・IT のみ（承認権限なし）でも監査ログは閲覧できる。
+    const office = await accessAs('office@example.com');
+    expect(office.user.canViewAudit).toBe(true);
+    expect((await get('/api/audit', bearer(office.token))).statusCode).toBe(200);
+    expect((await get('/api/audit/verify', bearer(office.token))).statusCode).toBe(200);
+    const me = await get('/api/auth/me', bearer(office.token));
+    expect(me.json().user.canViewAudit).toBe(true);
+
+    // 現場担当者のみの割当は 403。
+    const field = await accessAs('staff@example.com');
+    expect(field.user.canViewAudit).toBe(false);
+    const denied = await get('/api/audit', bearer(field.token));
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error.code).toBe('FORBIDDEN');
+    expect((await get('/api/audit/verify', bearer(field.token))).statusCode).toBe(403);
+    expect((await get('/api/audit?limit=5', bearer(field.token))).statusCode).toBe(403);
+
+    // パスワードログイン（開発用）はアカウントの role で判定する。
+    const staff = await login('staff@example.com', 'SasStaff!2026');
+    expect((await get('/api/audit', auth(staff))).statusCode).toBe(403);
+    const manager = await login('manager@example.com', 'SasManager!2026');
+    const log = await get('/api/audit?limit=20', auth(manager));
+    expect(log.statusCode).toBe(200);
+    const denials = log
+      .json()
+      .events.filter(
+        (e: { type: string; detail: string }) =>
+          e.type === 'DENY' && e.detail.startsWith('監査ログの閲覧権限なし'),
+      );
+    expect(denials.length).toBeGreaterThanOrEqual(4);
+    expect(denials[0].detail).not.toContain('?');
+  });
+
   it('exposes system info for the settings screen without leaking addresses', async () => {
     const unauth = await app.inject({ method: 'GET', url: '/api/system/info' });
     expect(unauth.statusCode).toBe(401);

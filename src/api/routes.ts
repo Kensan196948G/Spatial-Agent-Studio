@@ -485,11 +485,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     if (!row) {
       return sendError(reply, 500, 'DEMO_USER_MISSING', 'デモアカウントが初期化されていません。');
     }
-    const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours);
+    const { token, expiresAt } = await createSession(pool, row.id, config.sessionTtlHours, roles);
     const maxAge = Math.max(1, Math.floor((expiresAt.getTime() - Date.now()) / 1000));
     setSessionCookie(reply, token, config, maxAge);
     await audit(pool, `HUMAN:${row.name}`, 'ACCESS_LOGIN', `Access認証: ${roles.join('/')}`);
-    return { user: mapUser(row), token, roles, defaultRole: roles[0] };
+    return { user: mapUser(row, roles), token, roles, defaultRole: roles[0] };
   });
 
   app.get('/api/bootstrap', { preHandler: guard }, async (req) => {
@@ -866,7 +866,23 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   }));
 
   // ---------- audit ----------
-  app.get('/api/audit', { preHandler: guard }, async (req) => {
+  // 監査ログの閲覧は、画面に「監査ログ」を持つロール（現場代理人・本社・IT）に限る。
+  const auditViewGuard = async (req: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    await guard(req, reply);
+    if (reply.sent) return;
+    const user = req.user as User;
+    if (!user.canViewAudit) {
+      await audit(
+        pool,
+        `HUMAN:${user.name}`,
+        'DENY',
+        `監査ログの閲覧権限なし: ${req.url.split('?')[0]}`,
+      );
+      sendError(reply, 403, 'FORBIDDEN', '監査ログは現場代理人・本社・IT部門のみ閲覧できます。');
+    }
+  };
+
+  app.get('/api/audit', { preHandler: auditViewGuard }, async (req) => {
     const query = req.query as { limit?: string };
     const limit = Math.min(500, Math.max(1, Number(query.limit ?? 200) || 200));
     const events = await pool.query<AuditRow>(
@@ -883,7 +899,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     return { events: events.rows.map(mapAudit), verify };
   });
 
-  app.get('/api/audit/verify', { preHandler: guard }, async () => {
+  app.get('/api/audit/verify', { preHandler: auditViewGuard }, async () => {
     const client = await pool.connect();
     try {
       return { verify: await verifyAuditChain(client) };
