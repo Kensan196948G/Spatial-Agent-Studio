@@ -270,3 +270,24 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - バックアップ: `spatial_agent_studio_prod-20261206T065225Z.dump`、`spatial_agent_studio_preview-20261206T065058Z.dump`。
 - 切り戻し: 本番 checkout を `692c7b7` へ戻し、`dist/web.prev` と入れ替えて再起動する（release.sh が表示したコマンド）。
 - 未確認: Access でログインした本番画面（OTP が必要）。
+
+## 外部複製（#83、ユーザー承認「1. Y」: 2026-12-06）
+
+**判定: CONDITIONAL GO**（総合判定は [release-declaration.md](release-declaration.md)）
+
+- 対象: main `228ec4a`（Staging・本番）。検証した head `764b40b` と一致した状態でマージ。直前版 `3694a18`。
+- ユーザー選択: 認証「2. 既存 wrangler ログイン」／暗号化「1. age」／保存期間「1. dump 30日・CSV 3年」／対象「1. 本番のみ」／鍵の作成「1. ホストのメモリ上」。
+- 内容: `scripts/offsite-backup.sh` と unit `spatial-agent-studio-offsite-prod`（毎日 04:10±5分）。最新の本番 dump と監査 CSV を sha256 で検証し、age で暗号化して R2 へ送る。送信後に取り戻して一致を確認。失敗は GitHub Issue で通知し、`ops-status.sh` が確認する。
+- migration: なし。
+- `ci/local-verify` success（`764b40b`、全8工程）。単体テスト16件（ロックを模した偽 wrangler と実際の age）。スクリプトに9種類の欠陥を入れ、それぞれテストが失敗することを確認した。
+- 独立レビュー: Critical / High なし。Medium 4件（ロック中のキーへの送り直し、RUNNING の残留、鍵をホストで作る手順、wrangler が `.env` を読む）と Low 1件を修正。残りの Low は文書に記載して受容。修正分の再レビューはなし。
+- 導入:
+  - R2 バケット `sas-offsite-backups` を作成。ライフサイクル（`db/` 31日・`audit/` 1096日で削除）とロック（`db/` 30日・`audit/` 1095日）を設定し、一覧で確認した。
+  - age の鍵を `/dev/shm`（tmpfs）で作り、公開鍵だけを `~/.config/spatial-agent-studio/offsite-age.pub` に置いた。
+  - unit を導入して初回を手動で実行した（db 37,109B・audit 15,016B を送信、取り戻して一致）。
+  - 復元確認: R2 から取り出し、メモリ上で復号した。元の dump・CSV と sha256 が一致し、`pg_restore --list` でテーブルデータ 9件、CSV は 64行。
+  - timer を有効化（初回の定時実行は 2026-12-07 04:12 頃）。`ops-status.sh` は NG=0 WARN=0。
+- 本番: health の commit `228ec4a`、配信UI の commit も一致、監査連鎖 OK。
+- バックアップ: `spatial_agent_studio_prod-20261206T073746Z.dump`。
+- 切り戻し: `systemctl --user disable --now spatial-agent-studio-offsite-prod.timer`、unit を削除して daemon-reload。R2 のオブジェクトはロック期間の後にライフサイクルで消える。
+- 未完了: 秘密鍵をホストの外へ取り出して保管すること（人の作業）。保管を確認した後に `/dev/shm` の秘密鍵を消す。それまでに再起動すると秘密鍵は失われる（その場合は鍵を作り直し、以後の複製を新しい鍵で暗号化する）。timer の定時実行は未確認。
