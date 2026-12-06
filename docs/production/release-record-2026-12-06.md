@@ -113,3 +113,28 @@ Staging の分離自体を戻す場合は、保存した unit を書き戻して
 - `/api/audit` は認証のみで全ロールが取得できる（認可モデルの変更は承認事項）。
 - 監視失敗の通知先がない。DB 接続ロールが superuser。承認者個人が監査に残らない。本番監査CSVの定期書き出しなし（いずれも承認・判断事項）。
 - 承認一覧の再読込と「さらに読み込む」の競合、模擬通知ごとのホーム再描画（Low）。E2E は約9分で上限15分に近づいている。
+
+## 第5弾（#67）
+
+**判定: CONDITIONAL GO**（第4弾の条件を引き継ぐ）
+
+- 対象: main `cc1abb6`（Staging・本番・Preview UI）。直前版 `4e2bc04`。migration なし。
+- 内容: 承認一覧の再読込と「さらに読み込む」の競合の解消、模擬通知ごとのホーム再描画の解消、
+  E2E の短縮（テスト側だけで演出の待ち時間を縮める。9.0分 → 5.7分）。いずれも UI とテストのみで、API・DB の変更はない。
+- `ci/local-verify` success（head `fe1e718`、全8工程、E2E 39件・345.6秒）。追加した回帰テスト2件は、修正前のコードで失敗することを確認した。
+- 独立レビュー: Critical / High / Medium なし。Low 4件のうち3件を修正した（修正分の再レビューなし）。
+- Staging スモーク 8/8 合格（Preview UI を `cc1abb6` で再配備。デプロイ `ec41c56b`）。
+- 本番: health 200（commit 一致）/ UI 200（`sas-commit` 一致）/ 誤パスワード・JWT なし・未認証は 401 / 公開 URL 302（Access）/ unit 3件 active・再起動0回 / エラーログ0 / 監査連鎖 OK / `ops-status.sh` NG=0 WARN=0。
+- バックアップ: `spatial_agent_studio_prod-20261206T011440Z.dump`、`spatial_agent_studio_preview-20261206T011324Z.dump`。
+- 切り戻し: 本番 checkout を `4e2bc04` へ戻し、`dist/web.prev` と入れ替えて再起動する（release.sh が表示したコマンド）。
+
+### 事象: 本番UIの誤配信（2026-12-06 09:29頃〜10:02 JST）
+
+- 原因: 本番 checkout（RELEASE_DIR = リポジトリ本体）で作業ブランチへ切り替え、E2E とビルドを実行した。本番UIはこの `dist/web` を直接配信するため、開発中のビルド（`f13c89c-dirty`）が配信された。API は再起動しておらず、影響はなかった。
+- 影響: 本番 API のログで確認できたアクセスは作業者自身の確認だけで、外部からの読み込みはなかった。DB とデータへの影響もない。
+- 対処: checkout を `main`@`4e2bc04` に戻し、release.sh と同じ手順で `dist/web.next` をビルドした。`sas-commit` が `4e2bc04` であることを確かめてから差し替えた。`dist/web.prev` には触れていない。
+- 再発防止: 開発・検証は別の worktree で行う（docs/deploy.md §2、release.sh の注記どおり）。作業を始める前に、本番が配信している commit を確認する。
+
+### 残課題
+- 承認一覧で区切りが変わる経路（読み込み中に新しい依頼が入る場合）は E2E で通していない（Low）。
+- 承認・判断事項は第4弾から変わらない: `/api/audit` の認可、監視失敗の通知先、DB 接続ロールが superuser、承認者個人を監査に残す設計、本番監査CSVの定期書き出し、実 LLM キー、実データの扱い。
