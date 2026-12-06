@@ -47,6 +47,7 @@ pnpm run db:verify
 - `pnpm run db:reset` は `ALLOW_DB_RESET=1` かつ DB名が `spatial_agent_studio(_test|_preview|_dev)` のときだけ実行。
 - 本番DB・実データへの破壊的操作は禁止。
 - スキーマ変更は `db/migrations` に追加（既存マイグレーションを書き換えない）。
+- API は最小権限ロール `sas_api` で接続する。表を追加したら `db/grants/sas_api.sql` にも権限を書く（`db:migrate` が毎回適用）。
 - Preview DBは `spatial_agent_studio_preview` のみ。
 
 ## ハーネスポリシー

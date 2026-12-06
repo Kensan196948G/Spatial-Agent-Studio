@@ -134,4 +134,18 @@ VERIFY="$(DATABASE_URL="postgresql:///${TMPDB}?host=${PG_HOST}&port=${PG_PORT}" 
 [[ "$VERIFY" == *"\"database\": \"$TMPDB\""* ]] || die "一時DB以外を検証した可能性があります"
 [[ "$VERIFY" == *'"ok": true'* ]] || die "監査ハッシュ連鎖の検証に失敗しました"
 DETAIL="$DETAIL audit_chain=ok"
+
+STEP=app-grants
+# 復元は --no-privileges のため、API のロール sas_api の権限は migrate（db/grants）で付け直す。
+# 付け直した後に sas_api の権限で読めること・監査ログを書き換えられないことを確かめる。
+DATABASE_URL="postgresql:///${TMPDB}?host=${PG_HOST}&port=${PG_PORT}" \
+  node_modules/.bin/tsx scripts/db.ts grants > /dev/null || die "sas_api の権限を付けられませんでした"
+GRANT_CHECK="$("${PG_BIN}psql" -X "${CONN[@]}" -d "$TMPDB" -v ON_ERROR_STOP=1 -qAt <<'SQL'
+SET ROLE sas_api;
+SELECT count(*) > 0 FROM audit_events;
+SELECT has_table_privilege('audit_events', 'UPDATE') OR has_table_privilege('audit_events', 'DELETE');
+SQL
+)" || die "sas_api の権限で読めません"
+[ "$GRANT_CHECK" = "$(printf 't\nf')" ] || die "sas_api の権限が想定と違います"
+DETAIL="$DETAIL app_grants=ok"
 STEP="done"

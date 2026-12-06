@@ -15,8 +15,12 @@ const TEST_DB =
   process.env.TEST_DATABASE_URL ??
   'postgresql:///spatial_agent_studio_test?host=/var/run/postgresql';
 
+// API は本番と同じ最小権限ロール sas_api の権限で動かす（migration 004）。
+// テスト側の準備・改ざん試験は所有者ロールの TEST_DB で行う。
+const APP_DB = `${TEST_DB}${TEST_DB.includes('?') ? '&' : '?'}options=${encodeURIComponent('-c role=sas_api')}`;
+
 const config = loadConfig({
-  databaseUrl: TEST_DB,
+  databaseUrl: APP_DB,
   nodeEnv: 'test',
   appOrigin: 'http://127.0.0.1:7440',
   cookieSecure: false,
@@ -818,6 +822,32 @@ describe('Spatial Agent Studio API', () => {
       payload: { siteId: 'no-such-site', task: 'asbuilt' },
     });
     expect(missing.statusCode).toBe(404);
+  });
+
+  it('runs the API with the least-privilege role sas_api', async () => {
+    const client = new Client({ connectionString: APP_DB });
+    await client.connect();
+    try {
+      const me = await client.query<{ current_user: string; rolsuper: boolean }>(
+        'SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user',
+      );
+      expect(me.rows[0]).toEqual({ current_user: 'sas_api', rolsuper: false });
+      const denied = /permission denied/;
+      await expect(
+        client.query("UPDATE audit_events SET detail = 'x' WHERE seq = 1"),
+      ).rejects.toThrow(denied);
+      await expect(client.query('DELETE FROM audit_events WHERE seq = 1')).rejects.toThrow(denied);
+      await expect(client.query('TRUNCATE audit_events')).rejects.toThrow(denied);
+      await expect(client.query("UPDATE users SET role = 'manager'")).rejects.toThrow(denied);
+      await expect(client.query('DELETE FROM approvals')).rejects.toThrow(denied);
+      // 承認・却下で更新するのは status / decided_by / decided_at だけ（判定の中身は書き換えられない）。
+      await expect(client.query("UPDATE approvals SET verdict = 'x'")).rejects.toThrow(denied);
+      await expect(client.query('CREATE TEMP TABLE sas_api_tmp (id int)')).rejects.toThrow(denied);
+      await expect(client.query('SELECT * FROM schema_migrations')).rejects.toThrow(denied);
+      await expect(client.query('CREATE TABLE sas_api_probe (id int)')).rejects.toThrow(denied);
+    } finally {
+      await client.end();
+    }
   });
 
   it('keeps the audit log append-only at the database level', async () => {

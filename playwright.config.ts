@@ -1,5 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
+const TEST_DB =
+  process.env.TEST_DATABASE_URL ??
+  'postgresql:///spatial_agent_studio_test?host=/var/run/postgresql';
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 180_000,
@@ -20,9 +24,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 180_000,
     env: {
-      DATABASE_URL:
-        process.env.TEST_DATABASE_URL ??
-        'postgresql:///spatial_agent_studio_test?host=/var/run/postgresql',
+      // API は本番と同じ最小権限ロール sas_api の権限で動かす（migration 004）。
+      DATABASE_URL: `${TEST_DB}${TEST_DB.includes('?') ? '&' : '?'}options=${encodeURIComponent('-c role=sas_api')}`,
       PORT: '7440',
       APP_ORIGIN: 'http://127.0.0.1:7440',
       COOKIE_SECURE: 'false',
